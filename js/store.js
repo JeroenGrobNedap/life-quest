@@ -1,7 +1,7 @@
 // State storage: always saved on this device (localStorage), and synced to
 // Supabase when configured + signed in. Merging is per-item (newest wins),
 // so using two devices at the same time doesn't lose anything.
-import { CONFIG } from './config.js';
+import { CONFIG } from './config.js?v=4';
 
 const KEY = 'lifequest:v1';
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -124,7 +124,8 @@ function setUser(u) {
   info.email = user?.email || null;
   if (!user) info.status = 'signed-out';
   emitSync();
-  if (user && changed) syncNow();
+  // Run after the auth callback finishes (calling Supabase inside it can stall)
+  if (user && changed) setTimeout(syncNow, 0);
 }
 
 function scheduleSync() {

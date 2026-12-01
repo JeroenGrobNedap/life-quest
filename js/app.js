@@ -2,11 +2,11 @@ import {
   DIFFICULTY, WEEKDAYS, ACHIEVEMENTS, today, addDays, weekStart, fmtDate, parseDate,
   isScheduled, scheduleLabel, liveTasks, todayItems, anytimeItems, backlogItems,
   computeStats, levelInfo,
-} from './logic.js';
+} from './logic.js?v=4';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
-} from './store.js';
+} from './store.js?v=4';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
