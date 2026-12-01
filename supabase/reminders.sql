@@ -48,5 +48,8 @@ select cron.schedule(
   $$
 );
 
+-- Make the API see the new tables right away
+notify pgrst, 'reload schema';
+
 -- Check: this should show one row with active = true
 select jobname, schedule, active from cron.job where jobname = 'life-quest-reminders';
