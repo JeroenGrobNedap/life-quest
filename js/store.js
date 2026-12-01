@@ -1,7 +1,7 @@
 // State storage: always saved on this device (localStorage), and synced to
 // Supabase when configured + signed in. Merging is per-item (newest wins),
 // so using two devices at the same time doesn't lose anything.
-import { CONFIG } from './config.js?v=7';
+import { CONFIG } from './config.js?v=8';
 
 const KEY = 'lifequest:v1';
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -251,6 +251,11 @@ export async function enablePush() {
       applicationServerKey: b64ToBytes(CONFIG.vapidPublicKey),
     });
   }
+  await saveSubscription(sub);
+}
+
+// Store this device's subscription on the server (safe to repeat)
+async function saveSubscription(sub) {
   const { error } = await supabase.from('push_subscriptions').upsert({
     endpoint: sub.endpoint, user_id: user.id, subscription: sub.toJSON(),
   });
@@ -267,6 +272,10 @@ export async function disablePush() {
 
 export async function sendTestPush() {
   if (!supabase || !user) throw new Error('Log in first');
+  // Make sure the server knows this device (it may have failed to save earlier)
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  if (sub) await saveSubscription(sub);
   const { data, error } = await supabase.functions.invoke('send-reminders', { body: { test: true } });
   if (error) {
     let msg = error.message;
