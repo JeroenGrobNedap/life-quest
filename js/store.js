@@ -137,6 +137,7 @@ export async function syncNow() {
   if (!supabase || !user) return;
   if (syncing) { pending = true; return; }
   syncing = true; info.status = 'syncing'; emitSync();
+  let step = 'read';
   try {
     const { data, error } = await supabase
       .from('life_quest').select('data').eq('user_id', user.id).maybeSingle();
@@ -145,16 +146,29 @@ export async function syncNow() {
       const merged = merge(state, data.data);
       if (JSON.stringify(merged) !== JSON.stringify(state)) { state = merged; persist(); emit(); }
     }
+    step = 'save';
     const { error: e2 } = await supabase
       .from('life_quest').upsert({ user_id: user.id, data: state, updated_at: now() });
     if (e2) throw e2;
     info.status = 'synced'; info.error = null; info.lastSync = new Date();
   } catch (e) {
-    info.status = 'error'; info.error = e.message || String(e);
+    info.status = 'error';
+    info.error = `${e.message || e} (step: ${step}, role: ${await tokenRole()})`;
   } finally {
     syncing = false; emitSync();
     if (pending) { pending = false; syncNow(); }
   }
+}
+
+// Which database role the current login token uses (for error messages)
+async function tokenRole() {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const t = data.session?.access_token;
+    if (!t) return 'no session';
+    const p = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(p)).role || 'unknown';
+  } catch { return 'unknown'; }
 }
 
 export async function signIn(email) {
