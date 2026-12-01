@@ -2,12 +2,13 @@ import {
   DIFFICULTY, WEEKDAYS, ACHIEVEMENTS, ACHIEVEMENT_GROUPS, GOAL_TYPES, today, addDays, daysBetween,
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
-} from './logic.js?v=6';
+  buildIndex, HONEST_XP, partialXP, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway,
+} from './logic.js?v=7';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=6';
+} from './store.js?v=7';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -56,17 +57,41 @@ function levelBar(lv) {
 
 const bell = t => t.reminderTime ? ` <span class="bell">· 🔔 ${esc(t.reminderTime)}</span>` : '';
 
-function itemRow({ task, date, done }) {
+const STATUS_ICON = { done: '✓', partial: '◐', skip: '⤼', 'skip-free': '⤼', moved: '➜', away: '🏖', rest: '🌙', open: '✓' };
+const STATUS_CLASS = { done: 'done', partial: 'partial', skip: 'skipped', 'skip-free': 'skipped', moved: 'moved', away: 'away', rest: 'rest', open: '' };
+
+function statusText(s, it) {
+  const c = it.comp;
+  switch (it.status) {
+    case 'partial': return '◐ Did part of it';
+    case 'skip-free':
+    case 'skip': {
+      const r = skipReason(s, c.reason);
+      return `${r.icon} ${esc(r.label)}${c.note ? ` · ${esc(c.note)}` : ''} · ${it.status === 'skip-free' ? '🎟️ free pass' : 'counts as missed'}`;
+    }
+    case 'moved': return '➜ Moved to tomorrow';
+    case 'away': return '🏖️ Away, paused';
+    case 'rest': return '🌙 Resting today, paused';
+    default: return '';
+  }
+}
+
+function itemRow(s, it) {
+  const { task, date, comp, status, movedFrom } = it;
   const d = DIFFICULTY[task.difficulty];
-  const xp = done ? done.xp : d.xp;
-  return `<div class="item ${done ? 'done' : ''}">
-    <button class="check" data-action="${done ? 'undo' : 'complete'}" data-task="${task.id}" data-date="${date}"
-      ${done ? `data-comp="${done.id}"` : ''} aria-label="${done ? 'Mark as not done' : 'Mark as done'}">✓</button>
+  const st = statusText(s, it);
+  const when = movedFrom ? `Moved from ${fmtDate(movedFrom)}` : esc(scheduleLabel(task));
+  const canMore = !comp;
+  return `<div class="item ${STATUS_CLASS[status] || ''}">
+    <button class="check" data-action="${comp ? 'undo' : 'complete'}" data-task="${task.id}" data-date="${date}"
+      ${comp ? `data-comp="${comp.id}"` : ''} aria-label="${comp ? 'Undo' : 'Mark as done'}">${STATUS_ICON[status] || '✓'}</button>
     <div class="body">
       <div class="title">${esc(task.title)}</div>
-      <div class="meta"><span class="tag ${task.difficulty}">${d.label}</span> ${esc(scheduleLabel(task))}${bell(task)}</div>
+      <div class="meta"><span class="tag ${task.difficulty}">${d.label}</span> ${when}${bell(task)}</div>
+      ${st ? `<div class="status-line">${st}</div>` : ''}
     </div>
-    <div class="xp">+${xp} XP</div>
+    <div class="xp">${comp ? (comp.xp ? `+${comp.xp} XP` : '') : `+${d.xp} XP`}</div>
+    ${canMore ? `<button class="more" data-action="more" data-task="${task.id}" data-date="${date}" aria-label="More options: part done, move, couldn't do it">⋯</button>` : ''}
   </div>`;
 }
 
@@ -80,7 +105,7 @@ function backlogRow({ task, date, count }) {
     </div>
     <div class="row-actions">
       <button class="btn small primary" data-action="complete-backlog" data-task="${task.id}" data-date="${date}">Done · +${d.xp}</button>
-      <button class="btn small ghost" data-action="let-go" data-task="${task.id}" data-date="${date}" title="Remove from backlog without XP">Let go</button>
+      <button class="btn small ghost" data-action="more" data-backlog="1" data-task="${task.id}" data-date="${date}">Let go…</button>
     </div>
   </div>`;
 }
@@ -106,13 +131,21 @@ const VIEWS = {
   // ---------------------------------------------------------------- Today
   today(s, stats, lv) {
     const t = today();
-    const items = todayItems(s, t).sort((a, b) => !!a.done - !!b.done);
-    const any = anytimeItems(s, t).sort((a, b) => !!a.done - !!b.done);
-    const back = backlogItems(s, t);
-    const doneCount = items.filter(i => i.done).length;
+    const ix = buildIndex(s);
+    const ORDER = { open: 0, moved: 2, 'skip-free': 2, skip: 2, partial: 3, done: 3 };
+    const all = todayItems(s, t, ix);
+    const items = all.filter(i => i.status !== 'away' && i.status !== 'rest').sort((a, b) => ORDER[a.status] - ORDER[b.status]);
+    const paused = all.filter(i => i.status === 'away' || i.status === 'rest');
+    const any = anytimeItems(s, t, ix).sort((a, b) => !!a.comp - !!b.comp);
+    const back = backlogItems(s, t, ix);
+    const doneCount = items.filter(i => i.status === 'done' || i.status === 'partial').length;
+    const skipCount = items.filter(i => i.status === 'skip' || i.status === 'skip-free' || i.status === 'moved').length;
+    const openCount = items.filter(i => i.status === 'open').length;
     const hasTasks = liveTasks(s).length > 0;
+    const low = isLowEnergy(s, t);
+    const holiday = liveAway(s).find(a => a.all && t >= a.from && t <= a.to);
     const goals = liveGoals(s)
-      .map(g => ({ g, p: goalProgress(s, g, t, stats.dailyXP) }))
+      .map(g => ({ g, p: goalProgress(s, g, t, stats.dailyXP, ix) }))
       .filter(x => x.p.status === 'active')
       .slice(0, 3);
 
@@ -123,7 +156,13 @@ const VIEWS = {
           <div class="today-xp"><b>+${stats.dailyXP[t] || 0}</b><span>XP today</span></div>
         </div>
         ${levelBar(lv)}
+        ${!holiday ? `<div class="hero-actions">
+          <button class="btn small ${low ? 'primary' : 'ghost'}" data-action="low-energy" aria-pressed="${low}">🔋 ${low ? 'Low-energy day: on' : 'Low-energy day'}</button>
+        </div>` : ''}
       </section>
+
+      ${holiday ? `<div class="banner away-banner">🏖️ Holiday until ${fmtDate(holiday.to)}${holiday.note ? ` (${esc(holiday.note)})` : ''}. Nothing counts against you. Enjoy!</div>` : ''}
+      ${low && !holiday ? `<div class="banner">🌙 Low-energy day: only Easy tasks today. The rest is paused and won't count against you.</div>` : ''}
 
       ${goals.length ? `<section class="card" data-action="go" data-view="goals" style="cursor:pointer">
         <h3>🎯 Goals</h3>
@@ -133,16 +172,19 @@ const VIEWS = {
 
       ${back.length ? `<div class="banner">🌙 ${back.length} ${back.length === 1 ? 'task is' : 'tasks are'} waiting in your backlog. No rush, pick ${back.length === 1 ? 'it' : 'one'} up whenever you're ready.</div>` : ''}
 
-      <div class="section"><span>Today</span><span>${items.length ? `${doneCount}/${items.length} done` : ''}</span></div>
-      ${items.length ? items.map(itemRow).join('') : `<div class="empty">${hasTasks
-        ? 'Nothing scheduled for today ✨'
-        : 'No tasks yet. Tap <b>+</b> to add your first one.'}</div>`}
+      <div class="section"><span>Today</span><span>${items.length ? `${doneCount} done${skipCount ? ` · ${skipCount} skipped/moved` : ''} · ${items.length} total` : ''}</span></div>
+      ${items.length ? items.map(i => itemRow(s, i)).join('') : `<div class="empty">${!hasTasks
+        ? 'No tasks yet. Tap <b>+</b> to add your first one.'
+        : paused.length ? 'Everything is paused today. Rest well 💜' : 'Nothing scheduled for today ✨'}</div>`}
+      ${items.length ? `<p class="hint">Tap the circle when it's done. Tap <b>⋯</b> for <i>part done</i>, <i>move to tomorrow</i> or <i>couldn't do it</i>.</p>` : ''}
 
-      ${any.length ? `<div class="section"><span>Any time</span></div>${any.map(itemRow).join('')}` : ''}
+      ${paused.length ? `<details><summary>Paused today (${paused.length}): ${holiday ? 'holiday' : low ? 'low-energy day' : 'away'}</summary>${paused.map(i => itemRow(s, i)).join('')}</details>` : ''}
+
+      ${any.length ? `<div class="section"><span>Any time</span></div>${any.map(i => itemRow(s, i)).join('')}` : ''}
 
       ${back.length ? `<div class="section"><span>Backlog</span><span>${back.length}</span></div>${back.map(backlogRow).join('')}` : ''}
 
-      ${doneCount && doneCount === items.length && !back.length ? `<div class="empty" style="margin-top:14px">🎉 Everything for today is done. Nice work!</div>` : ''}
+      ${items.length && !openCount && !back.length ? `<div class="empty" style="margin-top:14px">🎉 Everything for today is handled. Nice work!</div>` : ''}
 
       <button class="fab" data-action="new-task" aria-label="Add task">+</button>`;
   },
@@ -181,7 +223,21 @@ const VIEWS = {
     ];
     const finishedOnce = tasks.filter(x => x.type === 'once' && isDone(x));
 
+    const awayList = liveAway(s).filter(a => a.to >= t).sort((a, b) => a.from.localeCompare(b.from));
+    const awayRow = a => {
+      const n = a.all ? 'Holiday · all tasks' : `Away · ${(a.taskIds || []).length} ${(a.taskIds || []).length === 1 ? 'task' : 'tasks'}`;
+      const range = a.from === a.to ? fmtDate(a.from) : `${fmtDate(a.from)} – ${fmtDate(a.to)}`;
+      return `<button class="away-row ${a.from <= t ? 'now' : ''}" data-action="edit-away" data-away="${a.id}">
+        <span>🏖️ <b>${n}</b><br><span class="small">${range}${a.note ? ` · ${esc(a.note)}` : ''}</span></span><span class="chev">›</span></button>`;
+    };
+
     return `
+      <section class="card">
+        <h3>🏖️ Time away</h3>
+        ${awayList.length ? awayList.map(awayRow).join('') : '<p class="small" style="margin-top:0">Going away or on holiday? Plan it here and those days are paused: no backlog, no broken streaks.</p>'}
+        <button class="btn small" data-action="new-away">+ Plan time away</button>
+      </section>
+
       <section class="card">
         <h3>This week</h3>
         <div class="week">${week}</div>
@@ -254,6 +310,8 @@ const VIEWS = {
         <h3>Your year</h3>
         ${heatmap(stats)}
       </section>
+
+      ${honestyCard(s, stats)}
 
       <div class="chart-grid">
         <section class="card"><h3>XP, last 30 days</h3><div class="chart-box"><canvas id="c30"></canvas></div></section>
@@ -346,6 +404,19 @@ const VIEWS = {
       </section>
 
       <section class="card">
+        <h3>⤼ Skip reasons</h3>
+        <p class="small" style="margin-top:0">The reasons you can pick when you couldn't do a task.</p>
+        <div>${skipReasons().map(r => `<span class="reason-chip">${esc(r.icon)} ${esc(r.label)}${r.id !== 'other'
+          ? `<button data-action="remove-reason" data-reason="${esc(r.id)}" aria-label="Remove ${esc(r.label)}">×</button>` : '<span style="width:8px"></span>'}</span>`).join('')}</div>
+        <form class="reason-add" id="reasonForm">
+          <input name="icon" maxlength="4" placeholder="🙂" autocomplete="off" aria-label="Emoji">
+          <input name="label" maxlength="30" placeholder="New reason, e.g. Weather" autocomplete="off" aria-label="Reason">
+          <button class="btn" type="submit">Add</button>
+        </form>
+        ${s.settings.skipReasons ? '<button class="btn ghost small" data-action="reset-reasons" style="margin-top:8px;padding-left:0">Reset to defaults</button>' : ''}
+      </section>
+
+      <section class="card">
         <h3>Preferences</h3>
         <div class="setting">
           <div><div>Celebrations</div><div class="small">Confetti and a "+XP" pop when you finish a task</div></div>
@@ -410,6 +481,32 @@ async function pushAction(fn, okMessage) {
 // ======================================================================
 // Heatmap & charts
 // ======================================================================
+function hbars(entries) {
+  const max = Math.max(1, ...entries.map(e => e[1]));
+  return `<div class="hbars">${entries.map(([label, n]) =>
+    `<div class="hbar"><span>${label}</span>${bar(n / max)}<b>${n}</b></div>`).join('')}</div>`;
+}
+
+function honestyCard(s, stats) {
+  const reasons = Object.entries(stats.skipsByReason).sort((a, b) => b[1] - a[1])
+    .map(([id, n]) => { const r = skipReason(s, id); return [`${esc(r.icon)} ${esc(r.label)}`, n]; });
+  const tasks = Object.entries(stats.skipsByTask).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, n]) => [esc(t), n]);
+  return `<section class="card">
+    <h3>🤝 Honesty & flexibility</h3>
+    <div class="tiles" style="margin-bottom:12px">
+      <div class="tile"><b>${stats.honestSkips}</b><span>Honest skips</span></div>
+      <div class="tile"><b>${stats.freePasses}</b><span>Free passes used</span></div>
+      <div class="tile"><b>${stats.partials}</b><span>Part done</span></div>
+      <div class="tile"><b>${stats.moves}</b><span>Moved</span></div>
+      <div class="tile"><b>${stats.awayDays}</b><span>Days away</span></div>
+      <div class="tile"><b>${stats.lowEnergyDays}</b><span>Low-energy days</span></div>
+    </div>
+    ${reasons.length ? `<div class="section" style="margin-top:4px"><span>Why tasks were skipped</span></div>${hbars(reasons)}
+      <div class="section"><span>Most skipped tasks</span></div>${hbars(tasks)}`
+      : '<p class="small" style="margin:0">No skips yet. When you tap ⋯ → "Couldn\'t do it", it shows up here.</p>'}
+  </section>`;
+}
+
 function heatLevel(xp) {
   if (!xp) return 0;
   if (xp < 25) return 1;
@@ -528,20 +625,24 @@ function withBacklogCheck(fn) {
   }
 }
 
-function complete(task, date, fromBacklog, el) {
+// Save what happened with a task on a day: done, partial, skipped or moved
+function record(task, date, kind, extra = {}, el) {
   if (!task) return;
   const rect = el?.getBoundingClientRect();
   const before = computeStats(getState()).level;
-  const xp = DIFFICULTY[task.difficulty].xp;
   withBacklogCheck(s => {
     s.completions.push({
       id: uid(), taskId: task.id, taskTitle: task.title, date, doneOn: today(),
-      completedAt: now(), updatedAt: now(), kind: 'done', xp, difficulty: task.difficulty, fromBacklog,
+      completedAt: now(), updatedAt: now(), kind, difficulty: task.difficulty, fromBacklog: false, xp: 0, ...extra,
     });
   });
-  celebrate(rect, xp);
+  if (kind === 'done' || kind === 'partial') celebrate(rect, extra.xp, kind === 'partial');
   const after = computeStats(getState()).level;
   if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
+}
+
+function complete(task, date, fromBacklog, el) {
+  record(task, date, 'done', { xp: DIFFICULTY[task.difficulty].xp, fromBacklog }, el);
 }
 
 function undo(compId) {
@@ -551,16 +652,84 @@ function undo(compId) {
   });
 }
 
-function letGo(task, date) {
-  if (!task) return;
-  withBacklogCheck(s => {
-    s.completions.push({
-      id: uid(), taskId: task.id, taskTitle: task.title, date, doneOn: today(),
-      completedAt: now(), updatedAt: now(), kind: 'skipped', xp: 0, difficulty: task.difficulty, fromBacklog: true,
-    });
-  });
-  toast('Let go. That\'s okay 💜');
+function moveToTomorrow(task, date) {
+  const tomorrow = addDays(today(), 1);
+  if (task.type === 'once') {
+    update(s => { const t = s.tasks.find(x => x.id === task.id); t.dueDate = tomorrow; t.updatedAt = now(); });
+  } else {
+    const existing = getState().completions.find(c => !c.deleted && c.kind === 'moved' && c.taskId === task.id && c.date === date);
+    if (existing) update(s => { const c = s.completions.find(x => x.id === existing.id); c.movedTo = tomorrow; c.updatedAt = now(); });
+    else record(task, date, 'moved', { movedTo: tomorrow });
+  }
+  toast(`➜ <b>${esc(task.title)}</b> moved to tomorrow`);
 }
+
+function toggleLowEnergy() {
+  const t = today();
+  const on = !isLowEnergy(getState(), t);
+  update(s => {
+    s.lowEnergy = s.lowEnergy || [];
+    const id = 'le-' + t;
+    const x = s.lowEnergy.find(e => e.id === id);
+    if (x) { x.on = on; x.updatedAt = now(); }
+    else s.lowEnergy.push({ id, date: t, on, updatedAt: now() });
+  });
+  toast(on ? '🌙 Low-energy day. Only Easy tasks today, be kind to yourself.' : '🔋 Low-energy day turned off');
+}
+
+// ---------- options sheet (⋯) ----------
+const sheet = $('#sheetDialog');
+let sheetCtx = null;
+
+function skipReasons() {
+  return getState().settings.skipReasons?.length ? getState().settings.skipReasons : DEFAULT_SKIP_REASONS;
+}
+
+function openSheet(task, date, backlog) {
+  if (!task) return;
+  sheetCtx = { task, date, backlog };
+  const s = getState();
+  const ix = buildIndex(s);
+  const usedFree = [...ix.byKey.values()].some(c => c.kind === 'skipped' && c.date === date);
+  $('#sheetTitle').textContent = task.title;
+  $('#sheetSub').textContent = backlog ? `From ${fmtDate(date)}` : (date === today() ? 'Today' : fmtDate(date));
+  $('#sheetPartialXP').textContent = `+${partialXP(task.difficulty)} XP`;
+  $('#sheetMoveBtn').hidden = backlog || (task.type === 'once' && !task.dueDate);
+  $('#sheetReasons').innerHTML = skipReasons().map(r =>
+    `<button type="button" class="reason" data-reason="${esc(r.id)}">${esc(r.icon)} ${esc(r.label)}</button>`).join('');
+  $('#sheetOther').hidden = true;
+  $('#sheetNote').value = '';
+  $('#sheetFreeInfo').innerHTML = usedFree
+    ? `You already used the free pass for ${date === today() ? 'today' : 'that day'}, so this one counts as missed for streaks and goals (you still get +${HONEST_XP} XP).`
+    : `🎟️ Free pass available: this skip won't break streaks or goals.`;
+  sheet.showModal();
+}
+
+function skipWith(reason, note) {
+  const { task, date, backlog } = sheetCtx;
+  sheet.close();
+  record(task, date, 'skipped', { xp: HONEST_XP, reason, note: note || '', fromBacklog: !!backlog });
+  toast(`🤝 Thanks for being honest. +${HONEST_XP} XP`);
+}
+
+sheet.addEventListener('click', e => {
+  if (e.target === sheet) { sheet.close(); return; }
+  const b = e.target.closest('button');
+  if (!b || !sheetCtx) return;
+  const { task, date, backlog } = sheetCtx;
+  if (b.dataset.reason) {
+    if (b.dataset.reason === 'other') { $('#sheetOther').hidden = false; $('#sheetNote').focus(); return; }
+    skipWith(b.dataset.reason);
+    return;
+  }
+  switch (b.dataset.sheet) {
+    case 'partial': sheet.close(); record(task, date, 'partial', { xp: partialXP(task.difficulty), fromBacklog: !!backlog }, b); break;
+    case 'move': sheet.close(); moveToTomorrow(task, date); break;
+    case 'other-save': skipWith('other', $('#sheetNote').value.trim()); break;
+    case 'close': sheet.close(); break;
+  }
+});
+$('#sheetNote').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); skipWith('other', e.target.value.trim()); } });
 
 function addToGoal(goalId, amount, el) {
   const rect = el?.getBoundingClientRect();
@@ -629,12 +798,12 @@ function floatText(rect, text) {
     { duration: 1000, easing: 'ease-out' }).onfinish = () => f.remove();
 }
 
-function celebrate(rect, xp) {
+function celebrate(rect, xp, small = false) {
   if (!getState().settings.celebrate || !rect || reducedMotion()) return;
   floatText(rect, `+${xp} XP`);
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   const colors = ['#8b7cf6', '#4ade80', '#facc15', '#fb923c', '#f87171', '#60a5fa'];
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < (small ? 8 : 22); i++) {
     const p = document.createElement('i');
     p.className = 'confetti';
     p.style.left = `${x}px`; p.style.top = `${y}px`;
@@ -848,6 +1017,57 @@ gForm.addEventListener('submit', e => {
 });
 
 // ======================================================================
+// Away dialog
+// ======================================================================
+const aDialog = $('#awayDialog');
+const aForm = $('#awayForm');
+let aEditing = null;
+
+function openAwayDialog(away) {
+  aEditing = away || null;
+  aForm.reset();
+  $('#awayTitle').textContent = away ? 'Edit time away' : 'Plan time away';
+  aForm.elements.from.value = away?.from || today();
+  aForm.elements.to.value = away?.to || addDays(today(), 2);
+  aForm.elements.all.checked = away ? !!away.all : true;
+  aForm.elements.note.value = away?.note || '';
+  const chosen = new Set(away?.taskIds || []);
+  $('#awayTasks').innerHTML = liveTasks(getState()).filter(t => t.type !== 'once' || t.dueDate).map(t =>
+    `<label><input type="checkbox" value="${t.id}" ${chosen.has(t.id) ? 'checked' : ''}> ${esc(t.title)} <span class="small">· ${esc(scheduleLabel(t))}</span></label>`).join('')
+    || '<p class="small">No tasks yet.</p>';
+  $('#deleteAwayBtn').hidden = !away;
+  syncAwayForm();
+  aDialog.showModal();
+}
+const syncAwayForm = () => { $('#awayTaskField').hidden = $('#awayAll').checked; };
+$('#awayAll').addEventListener('change', syncAwayForm);
+$('#cancelAwayBtn').addEventListener('click', () => aDialog.close());
+aDialog.addEventListener('click', e => { if (e.target === aDialog) aDialog.close(); });
+$('#deleteAwayBtn').addEventListener('click', () => {
+  if (!aEditing || !confirm('Delete this time away?')) return;
+  update(s => { const a = s.away.find(x => x.id === aEditing.id); if (a) { a.deleted = true; a.updatedAt = now(); } });
+  aDialog.close();
+});
+aForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = aForm.elements;
+  const from = f.from.value, to = f.to.value;
+  if (!from || !to) { toast('Pick both dates 🙂'); return; }
+  if (to < from) { toast('"Until" should be on or after "From"'); return; }
+  const all = f.all.checked;
+  const taskIds = all ? [] : [...aForm.querySelectorAll('#awayTasks input:checked')].map(i => i.value);
+  if (!all && !taskIds.length) { toast('Pick at least one task, or choose "All tasks"'); return; }
+  const data = { from, to, all, taskIds, note: f.note.value.trim() };
+  update(s => {
+    s.away = s.away || [];
+    if (aEditing) { const a = s.away.find(x => x.id === aEditing.id); if (a) Object.assign(a, data, { updatedAt: now() }); }
+    else s.away.push({ id: uid(), ...data, createdAt: now(), updatedAt: now() });
+  });
+  aDialog.close();
+  if (!aEditing) toast(all ? '🏖️ Holiday planned. Enjoy!' : '🏖️ Time away planned');
+});
+
+// ======================================================================
 // Global events
 // ======================================================================
 function go(v) {
@@ -870,10 +1090,15 @@ document.addEventListener('click', e => {
     case 'complete': complete(task, b.dataset.date, false, b); break;
     case 'complete-backlog': complete(task, b.dataset.date, true, b); break;
     case 'undo': undo(b.dataset.comp); break;
-    case 'let-go': letGo(task, b.dataset.date); break;
+    case 'more': openSheet(task, b.dataset.date, !!b.dataset.backlog); break;
+    case 'low-energy': toggleLowEnergy(); break;
     case 'new-task': openTaskDialog(); break;
     case 'edit-task': openTaskDialog(task); break;
     case 'new-goal': openGoalDialog(); break;
+    case 'new-away': openAwayDialog(); break;
+    case 'edit-away': openAwayDialog((st.away || []).find(a => a.id === b.dataset.away)); break;
+    case 'remove-reason': removeReason(b.dataset.reason); break;
+    case 'reset-reasons': update(x => { x.settings.skipReasons = null; x.settings.updatedAt = now(); }); break;
     case 'edit-goal': openGoalDialog(goal); break;
     case 'goal-add': addToGoal(b.dataset.goal, +b.dataset.amount, b); break;
     case 'heat-day': {
@@ -882,7 +1107,8 @@ document.addEventListener('click', e => {
       document.querySelectorAll('.heat i.sel').forEach(x => x.classList.remove('sel'));
       b.classList.add('sel');
       const n = stats.dailyCount[ds] || 0;
-      $('#heatDetail').textContent = `${fmtDate(ds, true)}: ${stats.dailyXP[ds] || 0} XP · ${n} ${n === 1 ? 'task' : 'tasks'}`;
+      const sk = stats.dailySkips[ds] || 0;
+      $('#heatDetail').textContent = `${fmtDate(ds, true)}: ${stats.dailyXP[ds] || 0} XP · ${n} ${n === 1 ? 'task' : 'tasks'}${sk ? ` · ${sk} skipped` : ''}`;
       break;
     }
     case 'sync-now': syncNow(); break;
@@ -913,8 +1139,25 @@ document.addEventListener('change', e => {
   }
 });
 
+function removeReason(id) {
+  update(s => { s.settings.skipReasons = skipReasons().filter(r => r.id !== id); s.settings.updatedAt = now(); });
+}
+
 document.addEventListener('submit', async e => {
   const f = e.target;
+  if (f.id === 'reasonForm') {
+    e.preventDefault();
+    const label = f.elements.label.value.trim();
+    if (!label) return;
+    const icon = f.elements.icon.value.trim() || '⤼';
+    update(s => {
+      const list = skipReasons().filter(r => r.id !== 'other');
+      list.push({ id: 'r-' + uid().slice(0, 8), icon, label });
+      list.push(skipReasons().find(r => r.id === 'other') || DEFAULT_SKIP_REASONS.at(-1));
+      s.settings.skipReasons = list; s.settings.updatedAt = now();
+    });
+    return;
+  }
   if (f.id !== 'loginForm' && f.id !== 'passwordForm') return;
   e.preventDefault();
   const email = f.elements.email.value.trim();

@@ -1,4 +1,10 @@
 // Pure game logic: dates, schedules, XP, levels, backlog, goals and achievements.
+//
+// Every scheduled task on a day gets one status (see occStatus):
+//   done · partial                 → counts as done
+//   skip-free · away · rest · moved → neutral: no backlog, doesn't break streaks, left out of %
+//   skip · missed                  → counts as missed for streaks and %
+//   open                           → today/future, not decided yet
 
 export const DIFFICULTY = {
   easy:       { label: 'Easy',       xp: 10,  color: '#4ade80' },
@@ -6,8 +12,24 @@ export const DIFFICULTY = {
   hard:       { label: 'Hard',       xp: 50,  color: '#fb923c' },
   impossible: { label: 'Impossible', xp: 100, color: '#f87171' },
 };
+export const HONEST_XP = 5;
+export const partialXP = diff => Math.round((DIFFICULTY[diff]?.xp || 10) / 2);
 export const GOAL_XP_MULTIPLIER = 5;
 export const goalReward = g => (DIFFICULTY[g.difficulty]?.xp || 10) * GOAL_XP_MULTIPLIER;
+
+export const DEFAULT_SKIP_REASONS = [
+  { id: 'nothome', icon: '🏠', label: 'Not home' },
+  { id: 'energy',  icon: '🔋', label: 'Low energy / sick' },
+  { id: 'time',    icon: '⏰', label: 'No time' },
+  { id: 'notneeded', icon: '🚫', label: 'Not needed' },
+  { id: 'other',   icon: '✏️', label: 'Other' },
+];
+export function skipReason(s, id) {
+  if (!id || id === 'letgo') return { id: 'letgo', icon: '🕊️', label: 'Let go' };
+  return (s.settings?.skipReasons || []).find(r => r.id === id)
+    || DEFAULT_SKIP_REASONS.find(r => r.id === id)
+    || { id, icon: '⤼', label: 'Skipped' };
+}
 
 // Monday-first, using JS getDay() numbers (0 = Sunday)
 export const WEEKDAYS = [
@@ -91,50 +113,125 @@ export function scheduleLabel(task) {
 // ---------- state helpers ----------
 export const liveTasks = s => s.tasks.filter(t => !t.deleted);
 export const liveGoals = s => (s.goals || []).filter(g => !g.deleted);
+export const liveAway = s => (s.away || []).filter(a => !a.deleted);
 export const liveCompletions = s => s.completions.filter(c => !c.deleted);
+export const isLowEnergy = (s, ds) => (s.lowEnergy || []).some(x => !x.deleted && x.on && x.date === ds);
 
-const findCompletion = (s, taskId, date) =>
-  s.completions.find(c => !c.deleted && c.taskId === taskId && c.date === date);
-const onceCompletion = (s, taskId) =>
-  s.completions.find(c => !c.deleted && c.taskId === taskId);
+// ---------- index: fast lookups for one state snapshot ----------
+const RANK = { done: 4, partial: 3, skipped: 2, moved: 1 };
+const GOOD = new Set(['done', 'partial']);
+const BAD = new Set(['skip', 'missed']);
+const NEUTRAL = new Set(['skip-free', 'away', 'rest', 'moved']);
 
-// Was this occurrence actually done (not let go)?
-function doneOn(s, task, date) {
-  const c = task.type === 'once' ? onceCompletion(s, task.id) : findCompletion(s, task.id, date);
-  return !!c && c.kind === 'done';
+export function buildIndex(s) {
+  const byKey = new Map();  // taskId|date → most important completion
+  const byTask = new Map(); // taskId → completions
+  for (const c of s.completions) {
+    if (c.deleted || !c.taskId || !RANK[c.kind]) continue;
+    const k = c.taskId + '|' + c.date;
+    const cur = byKey.get(k);
+    if (!cur || RANK[c.kind] > RANK[cur.kind]) byKey.set(k, c);
+    if (!byTask.has(c.taskId)) byTask.set(c.taskId, []);
+    byTask.get(c.taskId).push(c);
+  }
+  // The first honest skip of each day is a free pass
+  const skipsByDay = new Map();
+  for (const c of byKey.values()) {
+    if (c.kind !== 'skipped') continue;
+    if (!skipsByDay.has(c.date)) skipsByDay.set(c.date, []);
+    skipsByDay.get(c.date).push(c);
+  }
+  const free = new Set();
+  for (const list of skipsByDay.values()) {
+    list.sort((a, b) => (a.completedAt || '').localeCompare(b.completedAt || ''));
+    free.add(list[0].id);
+  }
+  const away = liveAway(s);
+  const low = new Set((s.lowEnergy || []).filter(x => !x.deleted && x.on).map(x => x.date));
+  return {
+    byKey, byTask, free, away, low,
+    isHoliday: d => away.some(a => a.all && d >= a.from && d <= a.to),
+  };
 }
 
-export function todayItems(s, ds) {
-  return liveTasks(s)
-    .filter(t => isScheduled(t, ds))
-    .map(t => ({ task: t, date: ds, done: t.type === 'once' ? onceCompletion(s, t.id) : findCompletion(s, t.id, ds) }))
-    .filter(i => !i.done || i.done.kind !== 'skipped');
+export function compFor(ix, t, d) {
+  if (t.type !== 'once') return ix.byKey.get(t.id + '|' + d);
+  let best = null;
+  for (const c of ix.byTask.get(t.id) || []) if (!best || RANK[c.kind] > RANK[best.kind]) best = c;
+  return best;
+}
+export const awayFor = (ix, t, d) =>
+  ix.away.find(a => d >= a.from && d <= a.to && (a.all || (a.taskIds || []).includes(t.id)));
+const restFor = (ix, t, d) => ix.low.has(d) && t.difficulty !== 'easy';
+
+export function occStatus(ix, t, d, td) {
+  const c = compFor(ix, t, d);
+  if (c) {
+    if (c.kind === 'done') return 'done';
+    if (c.kind === 'partial') return 'partial';
+    if (c.kind === 'skipped') return ix.free.has(c.id) ? 'skip-free' : 'skip';
+    if (c.kind === 'moved' && c.movedTo >= td) return 'moved';
+  }
+  if (awayFor(ix, t, d)) return 'away';
+  if (restFor(ix, t, d)) return 'rest';
+  return d < td ? 'missed' : 'open';
 }
 
-export function anytimeItems(s, ds) {
+// ---------- today / backlog ----------
+// Items scheduled today, plus items moved here from an earlier day
+export function todayItems(s, ds, ix = buildIndex(s)) {
+  const items = [];
+  for (const t of liveTasks(s)) {
+    if (isScheduled(t, ds)) items.push({ task: t, date: ds, comp: compFor(ix, t, ds), status: occStatus(ix, t, ds, ds) });
+  }
+  for (const c of ix.byKey.values()) {
+    if (c.kind !== 'moved' || c.movedTo !== ds || c.date === ds) continue;
+    const t = s.tasks.find(x => x.id === c.taskId && !x.deleted);
+    if (t) items.push({ task: t, date: c.date, comp: null, status: 'open', movedFrom: c.date, moveComp: c });
+  }
+  // Moved-in items that were then handled show their new status
+  for (const c of s.completions) {
+    if (c.deleted || c.kind === 'moved' || !c.taskId) continue;
+    const mv = (ix.byTask.get(c.taskId) || []).find(m => m.kind === 'moved' && m.date === c.date && m.movedTo === ds && m.date !== ds);
+    if (mv && ix.byKey.get(c.taskId + '|' + c.date) === c) {
+      const t = s.tasks.find(x => x.id === c.taskId && !x.deleted);
+      if (t) items.push({ task: t, date: c.date, comp: c, status: occStatus(ix, t, c.date, ds), movedFrom: c.date });
+    }
+  }
+  return items;
+}
+
+// One-time tasks without a due date: open ones, plus ones handled today (so they can be undone)
+export function anytimeItems(s, ds, ix = buildIndex(s)) {
   return liveTasks(s)
     .filter(t => t.type === 'once' && !t.dueDate)
-    .map(t => ({ task: t, date: ds, done: onceCompletion(s, t.id) }))
-    .filter(i => !i.done || (i.done.kind === 'done' && i.done.doneOn === ds));
+    .map(t => {
+      const comp = compFor(ix, t, ds);
+      return { task: t, date: ds, comp, status: comp ? occStatus(ix, t, ds, ds) : 'open' };
+    })
+    .filter(i => !i.comp || i.comp.doneOn === ds);
 }
 
 // Missed items. For recurring tasks: one entry per task, covering every missed
-// occurrence since it was last done/let go. Doing it clears all of them.
-export function backlogItems(s, ds) {
+// occurrence since it was last handled. Doing it clears all of them.
+export function backlogItems(s, ds, ix = buildIndex(s)) {
   const out = [];
   const floor = addDays(ds, -BACKLOG_LOOKBACK_DAYS);
   for (const t of liveTasks(s)) {
     if (t.type === 'once') {
-      if (t.dueDate && t.dueDate < ds && !onceCompletion(s, t.id)) out.push({ task: t, date: t.dueDate, count: 1 });
+      if (t.dueDate && t.dueDate < ds && occStatus(ix, t, t.dueDate, ds) === 'missed') out.push({ task: t, date: t.dueDate, count: 1 });
       continue;
     }
     let start = maxDate(t.createdDate || ds, t.scheduleFrom, floor);
-    const handled = s.completions
-      .filter(c => !c.deleted && c.taskId === t.id)
+    const handled = (ix.byTask.get(t.id) || [])
+      .filter(c => c.kind !== 'moved' || c.movedTo >= ds)
       .map(c => c.date).sort().pop();
+    // (a move that ran out doesn't count as handled, so it shows up as missed)
     if (handled && addDays(handled, 1) > start) start = addDays(handled, 1);
     const missed = [];
-    for (let d = start; d < ds; d = addDays(d, 1)) if (isScheduled(t, d)) missed.push(d);
+    for (let d = start; d < ds; d = addDays(d, 1)) {
+      if (isScheduled(t, d) && occStatus(ix, t, d, ds) === 'missed') missed.push(d);
+    }
     if (missed.length) out.push({ task: t, date: missed[missed.length - 1], count: missed.length });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
@@ -162,15 +259,15 @@ export function levelInfo(xp) {
   return { level, into: rem, need };
 }
 
-function bestRun(dailyXP, threshold) {
-  const days = Object.keys(dailyXP).filter(d => dailyXP[d] >= threshold).sort();
-  let best = 0, run = 0, prev = null;
-  for (const d of days) {
-    run = prev && addDays(prev, 1) === d ? run + 1 : 1;
-    best = Math.max(best, run);
-    prev = d;
+// Longest run of days with ≥ threshold XP. Holiday / low-energy days are neutral.
+function bestRun(dailyXP, threshold, neutral, from, to) {
+  let best = 0, run = 0;
+  for (let d = from; d && d <= to; d = addDays(d, 1)) {
+    if ((dailyXP[d] || 0) >= threshold) { run++; best = Math.max(best, run); }
+    else if (neutral(d) || d === to) continue;
+    else run = 0;
   }
-  return best;
+  return { best, current: run };
 }
 
 // ---------- goals ----------
@@ -181,7 +278,7 @@ export const GOAL_TYPES = {
 };
 
 // Returns { value, target, pct, status: 'active'|'achieved'|'ended', text, sub }
-export function goalProgress(s, g, ds, dailyXP) {
+export function goalProgress(s, g, ds, dailyXP, ix = buildIndex(s)) {
   const ended = g.deadline && ds > g.deadline;
   let value = 0, target = 1, text = '', sub = '';
 
@@ -197,17 +294,16 @@ export function goalProgress(s, g, ds, dailyXP) {
     let run = 0, best = 0;
     if (g.source === 'xp') {
       const min = g.xpThreshold || 50;
-      for (let d = start; d <= ds; d = addDays(d, 1)) {
-        if ((dailyXP[d] || 0) >= min) { run++; best = Math.max(best, run); }
-        else if (d < ds) run = 0; // today isn't over yet
-      }
+      const r = bestRun(dailyXP, min, d => ix.isHoliday(d) || ix.low.has(d), start, ds);
+      run = r.current; best = r.best;
       sub = `Days with ${min}+ XP in a row · best ${best}`;
     } else {
       const task = s.tasks.find(t => t.id === g.taskId);
       if (task) {
         for (const o of occurrences([task], start, ds)) {
-          if (doneOn(s, task, o.date)) { run++; best = Math.max(best, run); }
-          else if (o.date < ds) run = 0;
+          const st = occStatus(ix, task, o.date, ds);
+          if (GOOD.has(st)) { run++; best = Math.max(best, run); }
+          else if (BAD.has(st)) run = 0;
         }
         sub = `${task.deleted ? '(deleted task) ' : ''}${task.title} in a row · best ${best}`;
       } else sub = 'Task not found';
@@ -221,15 +317,16 @@ export function goalProgress(s, g, ds, dailyXP) {
     const start = g.startDate || ds;
     const end = g.deadline || ds;
     const until = ds < end ? ds : end;
-    const pool = g.scope && g.scope !== 'all'
-      ? s.tasks.filter(t => t.id === g.scope)
-      : liveTasks(s);
-    // Today's open items don't count against you until the day is over
-    const occ = occurrences(pool, start, until).filter(o => o.date < ds || doneOn(s, o.task, o.date));
-    const done = occ.filter(o => doneOn(s, o.task, o.date)).length;
-    value = occ.length ? Math.round((done / occ.length) * 100) : 0;
+    const pool = g.scope && g.scope !== 'all' ? s.tasks.filter(t => t.id === g.scope) : liveTasks(s);
+    let good = 0, bad = 0;
+    for (const o of occurrences(pool, start, until)) {
+      const st = occStatus(ix, o.task, o.date, ds);
+      if (GOOD.has(st)) good++;
+      else if (BAD.has(st)) bad++;
+    }
+    value = good + bad ? Math.round((good / (good + bad)) * 100) : 0;
     text = `${value}% / ${target}%`;
-    sub = `${done} of ${occ.length} done so far`;
+    sub = `${good} of ${good + bad} done so far`;
   }
 
   const pct = Math.min(1, target ? value / target : 0);
@@ -243,20 +340,21 @@ export function goalProgress(s, g, ds, dailyXP) {
 }
 
 // ---------- stats ----------
-export function computeStats(s) {
+export function computeStats(s, ix = buildIndex(s)) {
   const live = liveCompletions(s);
-  const done = live.filter(c => c.kind === 'done');
-  const dailyXP = {}, dailyCount = {}, byDiff = { easy: 0, medium: 0, hard: 0, impossible: 0 };
+  const did = live.filter(c => c.kind === 'done' || c.kind === 'partial');
+  const skips = live.filter(c => c.kind === 'skipped');
+  const dailyXP = {}, dailyCount = {}, dailySkips = {}, byDiff = { easy: 0, medium: 0, hard: 0, impossible: 0 };
   const perTask = {}, impPerDay = {};
   let totalXP = 0, early = 0, owl = 0, midnight = 0;
+  const addXP = (day, xp) => { totalXP += xp; dailyXP[day] = (dailyXP[day] || 0) + xp; };
 
-  for (const c of done) {
-    totalXP += c.xp;
-    dailyXP[c.doneOn] = (dailyXP[c.doneOn] || 0) + c.xp;
+  for (const c of did) {
+    addXP(c.doneOn, c.xp);
     dailyCount[c.doneOn] = (dailyCount[c.doneOn] || 0) + 1;
     if (byDiff[c.difficulty] != null) byDiff[c.difficulty]++;
     perTask[c.taskId] = (perTask[c.taskId] || 0) + 1;
-    if (c.difficulty === 'impossible') impPerDay[c.doneOn] = (impPerDay[c.doneOn] || 0) + 1;
+    if (c.kind === 'done' && c.difficulty === 'impossible') impPerDay[c.doneOn] = (impPerDay[c.doneOn] || 0) + 1;
     if (c.completedAt) {
       const h = new Date(c.completedAt).getHours();
       if (h < 4) midnight++;
@@ -264,15 +362,16 @@ export function computeStats(s) {
       if (h >= 22) owl++;
     }
   }
-  // Bonus XP from finished goals
-  for (const c of live.filter(c => c.kind === 'goal')) {
-    totalXP += c.xp;
-    dailyXP[c.doneOn] = (dailyXP[c.doneOn] || 0) + c.xp;
+  for (const c of skips) {
+    if (c.xp) addXP(c.doneOn, c.xp);
+    dailySkips[c.date] = (dailySkips[c.date] || 0) + 1;
   }
+  for (const c of live.filter(c => c.kind === 'goal')) addXP(c.doneOn, c.xp);
 
   const t = today();
-  let d = (dailyXP[t] || 0) > 0 ? t : addDays(t, -1), streak = 0;
-  while ((dailyXP[d] || 0) > 0) { streak++; d = addDays(d, -1); }
+  const neutral = d => ix.isHoliday(d) || ix.low.has(d);
+  const firstDay = Object.keys(dailyXP).sort()[0];
+  const streak = firstDay ? bestRun(dailyXP, 1, neutral, firstDay, t).current : 0;
 
   const activeDays = Object.keys(dailyCount).sort();
   let comebacks = 0;
@@ -283,33 +382,60 @@ export function computeStats(s) {
     if (parseDate(day).getDay() === 6) weekendMax = Math.max(weekendMax, dailyXP[day] + (dailyXP[addDays(day, 1)] || 0));
   }
 
+  // A day/week is "complete" when nothing counts as missed and 3+ things were done
   const tasks = liveTasks(s);
-  // Days where everything scheduled (3+) was done
+  const complete = (from, to) => {
+    let good = 0;
+    for (const o of occurrences(tasks, from, to)) {
+      const st = occStatus(ix, o.task, o.date, t);
+      if (BAD.has(st) || st === 'open') return false;
+      if (GOOD.has(st)) good++;
+    }
+    return good >= 3;
+  };
   let fullDays = 0;
-  for (const day of activeDays) {
-    const occ = occurrences(tasks, day, day);
-    if (occ.length >= 3 && occ.every(o => doneOn(s, o.task, o.date))) fullDays++;
-  }
-  // Finished calendar weeks (Mon–Sun) where everything scheduled (3+) was done
+  for (const day of activeDays) if (complete(day, day)) fullDays++;
   let perfectWeeks = 0;
   const lastWeek = addDays(weekStart(t), -7);
   for (let w = 0; w < 52; w++) {
     const ws = addDays(lastWeek, -7 * w);
-    const occ = occurrences(tasks, ws, addDays(ws, 6));
-    if (occ.length >= 3 && occ.every(o => doneOn(s, o.task, o.date))) perfectWeeks++;
+    if (complete(ws, addDays(ws, 6))) perfectWeeks++;
   }
 
+  // Skip tracking
+  const skipsByReason = {}, skipsByTask = {};
+  for (const c of skips) {
+    const r = c.reason || 'letgo';
+    skipsByReason[r] = (skipsByReason[r] || 0) + 1;
+    const title = s.tasks.find(x => x.id === c.taskId)?.title || c.taskTitle || 'Task';
+    skipsByTask[title] = (skipsByTask[title] || 0) + 1;
+  }
+  let awayDays = 0;
+  const awaySet = new Set();
+  for (const a of ix.away) {
+    for (let d = a.from; d <= a.to && d <= t; d = addDays(d, 1)) awaySet.add(d);
+  }
+  awayDays = awaySet.size;
+
   const goalsDone = liveGoals(s).filter(g => g.completedAt);
+  const run50 = firstDay ? bestRun(dailyXP, 50, neutral, firstDay, t).best : 0;
   const stats = {
-    totalXP, dailyXP, dailyCount, byDiff, streak,
-    taskCount: done.length,
-    impossibleCount: byDiff.impossible,
-    backlogCleared: done.filter(c => c.fromBacklog).length,
+    totalXP, dailyXP, dailyCount, dailySkips, byDiff, streak,
+    taskCount: did.length,
+    impossibleCount: done(live).filter(c => c.difficulty === 'impossible').length,
+    backlogCleared: did.filter(c => c.fromBacklog).length,
     maxDayXP: Math.max(0, ...Object.values(dailyXP)),
-    bestRun50: bestRun(dailyXP, 50),
+    bestRun50: run50,
     activeDays: activeDays.length,
     comebacks,
-    letGo: live.filter(c => c.kind === 'skipped').length,
+    letGo: skips.filter(c => c.fromBacklog).length,
+    honestSkips: skips.length,
+    freePasses: skips.filter(c => ix.free.has(c.id)).length,
+    partials: live.filter(c => c.kind === 'partial').length,
+    moves: live.filter(c => c.kind === 'moved').length,
+    skipsByReason, skipsByTask, awayDays,
+    awayPlanned: ix.away.length,
+    lowEnergyDays: ix.low.size,
     cleanSlate: s.flags?.cleanSlate ? 1 : 0,
     early, owl, midnight,
     maxPerTask: Math.max(0, ...Object.values(perTask)),
@@ -324,6 +450,7 @@ export function computeStats(s) {
   stats.level = levelInfo(totalXP).level;
   return stats;
 }
+const done = list => list.filter(c => c.kind === 'done');
 
 // ---------- achievements ----------
 export const ACHIEVEMENT_GROUPS = [
@@ -356,6 +483,11 @@ export const ACHIEVEMENTS = [
 
   A('gentle', 'comeback',      '🌈', 'Welcome Back',          'Complete a task after 3+ days off',        1,     s => s.comebacks),
   A('gentle', 'letgo',         '🕊️', 'Self-Compassion',       'Let go of a backlog task. That\'s allowed!', 1,   s => s.letGo),
+  A('gentle', 'honest1',       '🤝', 'Honest Player',         'Mark a task as "couldn\'t do it"',         1,     s => s.honestSkips),
+  A('gentle', 'honest25',      '🪞', 'Radical Honesty',       'Log 25 honest skips',                      25,    s => s.honestSkips),
+  A('gentle', 'partial5',      '◐',  'Better Than Nothing',   'Do part of a task 5 times',                5,     s => s.partials),
+  A('gentle', 'rest',          '🔋', 'Listening to Yourself', 'Take a low-energy day',                    1,     s => s.lowEnergyDays),
+  A('gentle', 'holiday',       '🏖️', 'Well Rested',           'Plan time away or a holiday',              1,     s => s.awayPlanned),
   A('gentle', 'cleanslate',    '🧼', 'Clean Slate',           'Empty your whole backlog',                 1,     s => s.cleanSlate),
   A('gentle', 'backlog10',     '🧹', 'Backlog Buster',        'Finish 10 tasks from your backlog',        10,    s => s.backlogCleared),
   A('gentle', 'show7',         '🌤️', 'Showing Up',            'Do something on 7 different days',         7,     s => s.activeDays),

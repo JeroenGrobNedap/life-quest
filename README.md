@@ -5,6 +5,7 @@ Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you le
 - **Today view:** only what's due today, plus a gentle backlog of missed tasks
 - **Difficulty sets the XP:** Easy 10 · Medium 25 · Hard 50 · Impossible 100
 - **Backlog:** missed tasks wait for you without penalty. Do them for full XP or let them go.
+- **Honest skips:** tap ⋯ → *couldn't do it* with a reason (+5 XP). Your first skip each day is a free pass that doesn't break streaks. Also *did part of it* (half XP), *move to tomorrow*, *low-energy day* and *time away / holiday*.
 - **Goals:** count goals, streak goals and completion % goals, with 5× bonus XP when you reach them
 - **Achievements:** 36 in six groups, including gentle/comeback ones and secret ones
 - **Reminders:** push notifications per task and a daily check-in (Supabase Edge Function + cron)

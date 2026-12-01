@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=6">
+  <link rel="stylesheet" href="css/style.css?v=7">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -150,8 +150,52 @@
     </form>
   </dialog>
 
+  <dialog id="sheetDialog" aria-labelledby="sheetTitle">
+    <div class="sheet">
+      <h2 id="sheetTitle"></h2>
+      <div class="small" id="sheetSub"></div>
+      <div class="sheet-actions">
+        <button type="button" class="sheet-btn partial" data-sheet="partial"><span>◐ Did part of it</span><small id="sheetPartialXP"></small></button>
+        <button type="button" class="sheet-btn moved" data-sheet="move" id="sheetMoveBtn"><span>➜ Move to tomorrow</span><small>No XP, not a miss</small></button>
+      </div>
+      <div class="sheet-label">Couldn't do it <small>+5 XP for being honest</small></div>
+      <div class="reasons" id="sheetReasons"></div>
+      <div class="sheet-other" id="sheetOther" hidden>
+        <input id="sheetNote" maxlength="80" placeholder="What happened? (optional)" autocomplete="off">
+        <button type="button" class="btn primary" data-sheet="other-save">Save</button>
+      </div>
+      <p class="small" id="sheetFreeInfo"></p>
+      <div class="dialog-actions"><span class="spacer"></span><button type="button" class="btn ghost" data-sheet="close">Cancel</button></div>
+    </div>
+  </dialog>
+
+  <dialog id="awayDialog">
+    <form id="awayForm" novalidate>
+      <h2 id="awayTitle">Time away</h2>
+      <div class="field-row">
+        <label class="field"><span>From</span><input type="date" name="from" required></label>
+        <label class="field"><span>Until (incl.)</span><input type="date" name="to" required></label>
+      </div>
+      <div class="setting field">
+        <div><div>All tasks (holiday)</div><div class="small">Pause everything: no backlog, streaks don't break</div></div>
+        <label class="switch"><input type="checkbox" name="all" id="awayAll" checked><span></span></label>
+      </div>
+      <div class="field" id="awayTaskField" hidden>
+        <span>Which tasks are paused?</span>
+        <div class="checklist" id="awayTasks"></div>
+      </div>
+      <label class="field"><span>Note <em>(optional)</em></span><input name="note" maxlength="60" placeholder="e.g. Weekend at my parents'" autocomplete="off"></label>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger ghost" id="deleteAwayBtn">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="cancelAwayBtn">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=6"></script>
+  <script type="module" src="js/app.js?v=7"></script>
 </body>
 </html>

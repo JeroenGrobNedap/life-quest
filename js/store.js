@@ -1,7 +1,7 @@
 // State storage: always saved on this device (localStorage), and synced to
 // Supabase when configured + signed in. Merging is per-item (newest wins),
 // so using two devices at the same time doesn't lose anything.
-import { CONFIG } from './config.js?v=6';
+import { CONFIG } from './config.js?v=7';
 
 const KEY = 'lifequest:v1';
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -12,6 +12,8 @@ const empty = () => ({
   completions: [],
   goals: [],
   goalLogs: [],
+  away: [],
+  lowEnergy: [],
   achievements: {},
   flags: {},
   settings: { celebrate: true, timezone: '', reminders: { daily: true, dailyTime: '09:00' }, updatedAt: '' },
@@ -39,6 +41,8 @@ function normalize(d) {
     completions: Array.isArray(d?.completions) ? d.completions : [],
     goals: Array.isArray(d?.goals) ? d.goals : [],
     goalLogs: Array.isArray(d?.goalLogs) ? d.goalLogs : [],
+    away: Array.isArray(d?.away) ? d.away : [],
+    lowEnergy: Array.isArray(d?.lowEnergy) ? d.lowEnergy : [],
     achievements: d?.achievements || {},
     flags: d?.flags || {},
     settings: {
@@ -85,6 +89,8 @@ export function merge(a, b) {
     completions: mergeById(a.completions, b.completions),
     goals: mergeById(a.goals, b.goals),
     goalLogs: mergeById(a.goalLogs, b.goalLogs),
+    away: mergeById(a.away, b.away),
+    lowEnergy: mergeById(a.lowEnergy, b.lowEnergy),
     achievements: mergeEarliest(a.achievements, b.achievements),
     flags: mergeEarliest(a.flags, b.flags),
     settings: (b.settings.updatedAt || '') > (a.settings.updatedAt || '') ? b.settings : a.settings,

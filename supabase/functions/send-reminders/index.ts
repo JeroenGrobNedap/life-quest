@@ -104,6 +104,16 @@ async function processUser(userId: string, data: any) {
   const handled = (t: Task, d: string) => t.type === 'once'
     ? comps.some(c => c.taskId === t.id)
     : comps.some(c => c.taskId === t.id && c.date === d);
+  // Paused: away/holiday for this task, or a low-energy day (only Easy tasks stay on)
+  // deno-lint-ignore no-explicit-any
+  const away = (data?.away || []).filter((a: any) => !a.deleted);
+  // deno-lint-ignore no-explicit-any
+  const lowDays = new Set((data?.lowEnergy || []).filter((x: any) => !x.deleted && x.on).map((x: any) => x.date));
+  const pausedOn = (t: Task, d: string) =>
+    // deno-lint-ignore no-explicit-any
+    away.some((a: any) => d >= a.from && d <= a.to && (a.all || (a.taskIds || []).includes(t.id))) ||
+    (lowDays.has(d) && t.difficulty !== 'easy');
+  const paused = (t: Task) => pausedOn(t, date);
   const due = (hhmm?: string) => {
     const m = toMinutes(hhmm);
     return m != null && minutes >= m && minutes < m + WINDOW_MINUTES;
@@ -112,7 +122,7 @@ async function processUser(userId: string, data: any) {
 
   // Per-task reminders
   for (const t of tasks) {
-    if (!t.reminderTime || !isScheduled(t, date) || handled(t, date) || !due(t.reminderTime)) continue;
+    if (!t.reminderTime || !isScheduled(t, date) || handled(t, date) || paused(t) || !due(t.reminderTime)) continue;
     if (!(await claim(userId, `task:${t.id}:${date}`))) continue;
     sent += (await sendToUser(userId, {
       title: `⏰ ${t.title}`,
@@ -124,13 +134,13 @@ async function processUser(userId: string, data: any) {
   // Daily check-in
   const r = data?.settings?.reminders || {};
   if (r.daily !== false && due(r.dailyTime || '09:00')) {
-    const open = tasks.filter(t => isScheduled(t, date) && !handled(t, date)).length;
+    const open = tasks.filter(t => isScheduled(t, date) && !handled(t, date) && !paused(t)).length;
     let backlog = 0;
     for (const t of tasks) {
-      if (t.type === 'once') { if (t.dueDate && t.dueDate < date && !handled(t, t.dueDate)) backlog++; continue; }
-      const last = comps.filter(c => c.taskId === t.id).map(c => c.date).sort().pop();
+      if (t.type === 'once') { if (t.dueDate && t.dueDate < date && !handled(t, t.dueDate) && !pausedOn(t, t.dueDate)) backlog++; continue; }
+      const last = comps.filter(c => c.taskId === t.id && (c.kind !== 'moved' || c.movedTo >= date)).map(c => c.date).sort().pop();
       let d = maxDate(t.createdDate, t.scheduleFrom, last ? addDays(last, 1) : null, addDays(date, -60));
-      for (; d < date; d = addDays(d, 1)) if (isScheduled(t, d)) { backlog++; break; }
+      for (; d < date; d = addDays(d, 1)) if (isScheduled(t, d) && !pausedOn(t, d)) { backlog++; break; }
     }
     if ((open || backlog) && await claim(userId, `daily:${date}`)) {
       const parts = [];
