@@ -2,12 +2,12 @@ import {
   DIFFICULTY, WEEKDAYS, ACHIEVEMENTS, ACHIEVEMENT_GROUPS, GOAL_TYPES, today, addDays, daysBetween,
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
-} from './logic.js?v=5';
+} from './logic.js?v=6';
 import {
-  getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut,
+  getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=5';
+} from './store.js?v=6';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -18,6 +18,7 @@ let view = 'today';
 try { const v = localStorage.getItem('lifequest:view'); if (VIEWS_LIST.includes(v)) view = v; } catch { /* ignore */ }
 let charts = [];
 let loginMessage = '';
+let loginEmail = '';
 let pushBusy = false;
 let pushMessage = '';
 
@@ -299,10 +300,12 @@ const VIEWS = {
       syncHtml = `<p class="muted" style="margin:0">Sync isn't set up yet, so your data is only saved in <b>this browser</b>.
         Follow <b>SETUP.md</b> in the project to connect Supabase.</p>`;
     } else if (!si.email) {
-      syncHtml = `<p class="muted" style="margin:0">Log in to sync your data across devices. You'll get a login link by email, no password needed.</p>
-        <form class="login" id="loginForm">
-          <input type="email" name="email" placeholder="you@example.com" required autocomplete="email">
-          <button class="btn primary" type="submit">Send login link</button>
+      syncHtml = `<p class="muted" style="margin:0">Log in to sync your data across devices.</p>
+        <form class="login-form" id="loginForm">
+          <input type="email" name="email" placeholder="you@example.com" required autocomplete="username" value="${esc(loginEmail)}">
+          <input type="password" name="password" placeholder="Password" autocomplete="current-password">
+          <button class="btn primary" type="submit">Log in</button>
+          <button class="btn ghost small" type="button" data-action="magic-link">No password yet? Email me a login link</button>
         </form>
         ${loginMessage ? `<p class="small">${esc(loginMessage)}</p>` : ''}
         ${si.error ? `<p class="err">${esc(si.error)}</p>` : ''}`;
@@ -314,7 +317,14 @@ const VIEWS = {
         <div class="btn-row">
           <button class="btn" data-action="sync-now">Sync now</button>
           <button class="btn ghost" data-action="sign-out">Log out</button>
-        </div>`;
+        </div>
+        <form class="login-form" id="passwordForm" style="margin-top:16px">
+          <div><b>Password</b><div class="small">Set a password so you can log in on other devices without waiting for an email.</div></div>
+          <input type="email" name="email" value="${esc(si.email)}" autocomplete="username" hidden>
+          <input type="password" name="password" placeholder="New password (at least 8 characters)" minlength="8" autocomplete="new-password" required>
+          <button class="btn" type="submit">Save password</button>
+        </form>
+        ${loginMessage ? `<p class="small">${esc(loginMessage)}</p>` : ''}`;
     }
     const r = s.settings.reminders || {};
 
@@ -876,7 +886,8 @@ document.addEventListener('click', e => {
       break;
     }
     case 'sync-now': syncNow(); break;
-    case 'sign-out': signOut(); break;
+    case 'sign-out': loginMessage = ''; signOut(); break;
+    case 'magic-link': sendMagicLink(); break;
     case 'export': exportData(); break;
     case 'push-on': pushAction(enablePush, 'Done! Tap "Send test notification" to check it works.'); break;
     case 'push-off': pushAction(disablePush, 'Notifications are off for this device.'); break;
@@ -903,22 +914,52 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('submit', async e => {
-  if (e.target.id !== 'loginForm') return;
+  const f = e.target;
+  if (f.id !== 'loginForm' && f.id !== 'passwordForm') return;
   e.preventDefault();
-  const email = e.target.elements.email.value.trim();
+  const email = f.elements.email.value.trim();
+  const password = f.elements.password.value;
+  const btn = f.querySelector('button[type=submit]');
+
+  if (f.id === 'passwordForm') {
+    if (password.length < 8) { loginMessage = 'Use at least 8 characters.'; render(); return; }
+    btn.disabled = true; btn.textContent = 'Saving…';
+    const { error } = await setPassword(password);
+    loginMessage = error ? `Couldn't save the password: ${error.message}` : '✓ Password saved. On other devices, log in with your email and this password.';
+    render();
+    return;
+  }
+
   if (!email) return;
-  const btn = e.target.querySelector('button');
-  btn.disabled = true; btn.textContent = 'Sending…';
-  const { error } = await signIn(email);
-  loginMessage = error ? `Couldn't send: ${error.message}` : `Check your email (${email}) and tap the link. You can close this tab after.`;
+  loginEmail = email;
+  if (!password) { loginMessage = 'Type your password, or tap "Email me a login link".'; render(); return; }
+  btn.disabled = true; btn.textContent = 'Logging in…';
+  const { error } = await signInPassword(email, password);
+  loginMessage = error
+    ? (/invalid/i.test(error.message) ? 'Email or password is not right. No password yet? Set one on a device where you are logged in, or use the login link.' : `Couldn't log in: ${error.message}`)
+    : '';
   render();
 });
+
+async function sendMagicLink() {
+  const input = $('#loginForm input[name=email]');
+  const email = input?.value.trim();
+  if (!email) { loginMessage = 'Type your email first.'; render(); return; }
+  loginEmail = email;
+  const { error } = await signIn(email);
+  loginMessage = error
+    ? (/rate limit/i.test(error.message) ? 'Too many login emails were sent. Wait about an hour, or log in with a password.' : `Couldn't send: ${error.message}`)
+    : `Check your email (${email}) and tap the link.`;
+  render();
+}
 
 onSyncChange(si => {
   const dot = $('#syncDot');
   dot.className = 'sync-dot ' + (si.email ? si.status : '');
   dot.title = si.email ? ({ synced: 'Synced', syncing: 'Syncing…', error: 'Sync problem: ' + si.error }[si.status] || 'Connected') : 'Saved on this device';
-  if (view === 'settings') render();
+  // Don't wipe what you're typing (e.g. a password) when a sync finishes
+  const typing = document.activeElement?.matches?.('#view input');
+  if (view === 'settings' && !typing) render();
 });
 
 onChange(() => { render(); checkProgress(); });

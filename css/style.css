@@ -340,3 +340,12 @@ input[type=time] {
 @media (max-width: 380px) {
   .tabs button span { font-size: .62rem; }
 }
+
+/* ---------- v6: password login ---------- */
+.login-form { display: grid; gap: 8px; margin-top: 10px; max-width: 420px; }
+.login-form input[type=password] {
+  width: 100%; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 12px; outline: none;
+}
+.login-form .btn.ghost.small { justify-self: start; color: var(--muted); border-color: transparent; padding-left: 0; }
+.login-form .btn.ghost.small:hover { color: var(--text); }

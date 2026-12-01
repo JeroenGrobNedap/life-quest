@@ -1,7 +1,7 @@
 // State storage: always saved on this device (localStorage), and synced to
 // Supabase when configured + signed in. Merging is per-item (newest wins),
 // so using two devices at the same time doesn't lose anything.
-import { CONFIG } from './config.js?v=5';
+import { CONFIG } from './config.js?v=6';
 
 const KEY = 'lifequest:v1';
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -191,6 +191,14 @@ export async function signIn(email) {
   if (!supabase) return { error: { message: 'Sync is not set up' } };
   const redirect = location.origin + location.pathname;
   return supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: redirect } });
+}
+export async function signInPassword(email, password) {
+  if (!supabase) return { error: { message: 'Sync is not set up' } };
+  return supabase.auth.signInWithPassword({ email, password });
+}
+export async function setPassword(password) {
+  if (!supabase || !user) return { error: { message: 'Log in first' } };
+  return supabase.auth.updateUser({ password });
 }
 export async function signOut() {
   if (supabase) await supabase.auth.signOut();
