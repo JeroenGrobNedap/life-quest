@@ -5,7 +5,9 @@ Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you le
 - **Today view:** only what's due today, plus a gentle backlog of missed tasks
 - **Difficulty sets the XP:** Easy 10 · Medium 25 · Hard 50 · Impossible 100
 - **Backlog:** missed tasks wait for you without penalty. Do them for full XP or let them go.
-- **Achievements:** streaks of 50+ XP days, big days, Impossible tasks, levels and XP milestones
+- **Goals:** count goals, streak goals and completion % goals, with 5× bonus XP when you reach them
+- **Achievements:** 36 in six groups, including gentle/comeback ones and secret ones
+- **Reminders:** push notifications per task and a daily check-in (Supabase Edge Function + cron)
 - **Sync:** optional Supabase login so every device shares the same data
 - **Dark mode,** works on phone and desktop, with no build step
 
@@ -29,5 +31,9 @@ See [SETUP.md](SETUP.md).
 | `js/logic.js` | Schedules, XP, levels, backlog and achievements |
 | `js/store.js` | Saving on the device and syncing with Supabase |
 | `js/app.js` | Screens, buttons, charts and celebrations |
-| `js/config.js` | Your Supabase URL and key |
-| `supabase.sql` | Database table to create in Supabase |
+| `js/config.js` | Your Supabase URL, anon key and the public push key |
+| `sw.js` | Service worker that shows notifications |
+| `manifest.webmanifest`, `icons/` | Lets you install the app to your Home Screen |
+| `supabase/setup.sql` | Main data table |
+| `supabase/reminders.sql` | Reminder tables and the 5-minute timer |
+| `supabase/functions/send-reminders/` | Server function that sends notifications |

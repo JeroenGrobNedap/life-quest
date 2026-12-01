@@ -30,7 +30,7 @@ Two parts. Do them in order. Each step is small.
 
 ### B. Create the table
 1. In the left menu, open **SQL Editor** → **New query**.
-2. Copy everything from `supabase.sql` (in this folder), paste it in, and click **Run**.
+2. Copy everything from `supabase/setup.sql`, paste it in, and click **Run**.
 3. You should see "Success. No rows returned".
 
 ### C. Allow login links to your site
@@ -59,6 +59,34 @@ Two parts. Do them in order. Each step is small.
 ### Optional: block other people from making accounts
 After you've logged in once: **Authentication** → **Sign In / Providers** → **Email** → turn off **Allow new users to sign up**.
 (Even without this, nobody can see your data. This just keeps your project tidy.)
+
+---
+
+## Part 3: Reminders / push notifications (about 10 min)
+
+### A. Deploy the reminder function
+1. Supabase left menu → **Edge Functions** → **Deploy a new function** → **Via Editor**.
+2. Name it exactly `send-reminders`.
+3. Replace the example code with everything from `supabase/functions/send-reminders/index.ts`.
+4. Click **Deploy function**.
+
+### B. Add the two keys
+1. **Edge Functions** → **Secrets**.
+2. Open `.secrets/vapid-keys.txt` (in this project folder, not on GitHub) and add two secrets:
+   - Name `VAPID_PUBLIC_KEY`, with the public key as the value
+   - Name `VAPID_PRIVATE_KEY`, with the private key as the value
+3. Click **Save**.
+
+### C. Start the 5-minute timer
+1. **SQL Editor** → **New query**.
+2. Paste everything from `supabase/reminders.sql` → **Run**.
+3. At the bottom you should see `life-quest-reminders` with `active = true`.
+
+### D. Turn it on per device
+1. **iPhone:** first add Life Quest to your Home Screen and open it from there.
+2. In Life Quest go to **Settings → Reminders → Turn on notifications**, then allow them.
+3. Tap **Send test notification**.
+4. To get a reminder for a task, open the task and set a 🔔 reminder time.
 
 ---
 

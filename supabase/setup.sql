@@ -7,7 +7,7 @@ create table if not exists public.life_quest (
   updated_at timestamptz not null default now()
 );
 
--- Logged-in users may use the table (newer projects don't grant this automatically).
+-- Logged-in users may use the table (this project does not grant access automatically).
 grant select, insert, update on public.life_quest to authenticated;
 
 -- Row-level security: every user can only see and change their own row.

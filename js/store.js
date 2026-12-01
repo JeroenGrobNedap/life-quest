@@ -1,7 +1,7 @@
 // State storage: always saved on this device (localStorage), and synced to
 // Supabase when configured + signed in. Merging is per-item (newest wins),
 // so using two devices at the same time doesn't lose anything.
-import { CONFIG } from './config.js?v=4';
+import { CONFIG } from './config.js?v=5';
 
 const KEY = 'lifequest:v1';
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
@@ -10,8 +10,11 @@ const empty = () => ({
   version: 1,
   tasks: [],
   completions: [],
+  goals: [],
+  goalLogs: [],
   achievements: {},
-  settings: { celebrate: true, updatedAt: '' },
+  flags: {},
+  settings: { celebrate: true, timezone: '', reminders: { daily: true, dailyTime: '09:00' }, updatedAt: '' },
 });
 
 export const uid = () =>
@@ -34,8 +37,14 @@ function normalize(d) {
     ...e, ...d,
     tasks: Array.isArray(d?.tasks) ? d.tasks : [],
     completions: Array.isArray(d?.completions) ? d.completions : [],
+    goals: Array.isArray(d?.goals) ? d.goals : [],
+    goalLogs: Array.isArray(d?.goalLogs) ? d.goalLogs : [],
     achievements: d?.achievements || {},
-    settings: { ...e.settings, ...(d?.settings || {}) },
+    flags: d?.flags || {},
+    settings: {
+      ...e.settings, ...(d?.settings || {}),
+      reminders: { ...e.settings.reminders, ...(d?.settings?.reminders || {}) },
+    },
   };
 }
 function persist() {
@@ -61,17 +70,23 @@ function mergeById(a = [], b = []) {
   }
   return [...m.values()];
 }
+// Keep the earliest date per key (achievements, flags)
+function mergeEarliest(a = {}, b = {}) {
+  const out = { ...a };
+  for (const [k, v] of Object.entries(b)) if (!out[k] || v < out[k]) out[k] = v;
+  return out;
+}
 export function merge(a, b) {
   a = normalize(a); b = normalize(b);
-  const achievements = { ...a.achievements };
-  for (const [k, v] of Object.entries(b.achievements)) {
-    if (!achievements[k] || v < achievements[k]) achievements[k] = v;
-  }
   return {
+    ...b, ...a, // keep any fields a newer app version added
     version: 1,
     tasks: mergeById(a.tasks, b.tasks),
     completions: mergeById(a.completions, b.completions),
-    achievements,
+    goals: mergeById(a.goals, b.goals),
+    goalLogs: mergeById(a.goalLogs, b.goalLogs),
+    achievements: mergeEarliest(a.achievements, b.achievements),
+    flags: mergeEarliest(a.flags, b.flags),
     settings: (b.settings.updatedAt || '') > (a.settings.updatedAt || '') ? b.settings : a.settings,
   };
 }
@@ -179,4 +194,71 @@ export async function signIn(email) {
 }
 export async function signOut() {
   if (supabase) await supabase.auth.signOut();
+}
+
+// ---------- push notifications ----------
+const pushSupported = () =>
+  'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const isStandalone = () =>
+  matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+export function registerServiceWorker() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+function b64ToBytes(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+
+// 'unsupported' | 'needs-install' | 'signed-out' | 'denied' | 'off' | 'on'
+export async function pushStatus() {
+  if (!pushSupported()) return isIOS() && !isStandalone() ? 'needs-install' : 'unsupported';
+  if (!user) return 'signed-out';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  return sub ? 'on' : 'off';
+}
+
+export async function enablePush() {
+  if (!supabase || !user) throw new Error('Log in first');
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('Notifications were not allowed');
+  await navigator.serviceWorker.register('sw.js');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: b64ToBytes(CONFIG.vapidPublicKey),
+    });
+  }
+  const { error } = await supabase.from('push_subscriptions').upsert({
+    endpoint: sub.endpoint, user_id: user.id, subscription: sub.toJSON(),
+  });
+  if (error) throw error;
+}
+
+export async function disablePush() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager.getSubscription();
+  if (!sub) return;
+  if (supabase && user) await supabase.from('push_subscriptions').delete().eq('endpoint', sub.endpoint);
+  await sub.unsubscribe();
+}
+
+export async function sendTestPush() {
+  if (!supabase || !user) throw new Error('Log in first');
+  const { data, error } = await supabase.functions.invoke('send-reminders', { body: { test: true } });
+  if (error) {
+    let msg = error.message;
+    try { const b = await error.context?.json(); if (b?.error) msg = b.error; } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  if (!data?.sent) throw new Error(data?.error || 'No notification was sent');
+  return data;
 }

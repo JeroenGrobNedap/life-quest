@@ -1,22 +1,25 @@
 import {
-  DIFFICULTY, WEEKDAYS, ACHIEVEMENTS, today, addDays, weekStart, fmtDate, parseDate,
-  isScheduled, scheduleLabel, liveTasks, todayItems, anytimeItems, backlogItems,
-  computeStats, levelInfo,
-} from './logic.js?v=4';
+  DIFFICULTY, WEEKDAYS, ACHIEVEMENTS, ACHIEVEMENT_GROUPS, GOAL_TYPES, today, addDays, daysBetween,
+  weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
+  anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
+} from './logic.js?v=5';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
-} from './store.js?v=4';
+  registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
+} from './store.js?v=5';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const VIEWS_LIST = ['today', 'tasks', 'progress', 'achievements', 'settings'];
+const VIEWS_LIST = ['today', 'tasks', 'goals', 'progress', 'achievements', 'settings'];
 
 let view = 'today';
 try { const v = localStorage.getItem('lifequest:view'); if (VIEWS_LIST.includes(v)) view = v; } catch { /* ignore */ }
 let charts = [];
 let loginMessage = '';
+let pushBusy = false;
+let pushMessage = '';
 
 // ======================================================================
 // Rendering
@@ -36,15 +39,21 @@ function render() {
     const sc = $('.heat-scroll');
     if (sc) sc.scrollLeft = sc.scrollWidth;
   }
+  if (view === 'settings') renderPushCard();
+}
+
+function bar(pct) {
+  return `<div class="bar"><i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i></div>`;
 }
 
 function levelBar(lv) {
-  const pct = Math.round((lv.into / lv.need) * 100);
   return `<div class="lvl">
     <div class="lvl-row"><span>Level <b>${lv.level}</b></span><span>${lv.into} / ${lv.need} XP to level ${lv.level + 1}</span></div>
-    <div class="bar"><i style="width:${pct}%"></i></div>
+    ${bar(lv.into / lv.need)}
   </div>`;
 }
+
+const bell = t => t.reminderTime ? ` <span class="bell">· 🔔 ${esc(t.reminderTime)}</span>` : '';
 
 function itemRow({ task, date, done }) {
   const d = DIFFICULTY[task.difficulty];
@@ -54,7 +63,7 @@ function itemRow({ task, date, done }) {
       ${done ? `data-comp="${done.id}"` : ''} aria-label="${done ? 'Mark as not done' : 'Mark as done'}">✓</button>
     <div class="body">
       <div class="title">${esc(task.title)}</div>
-      <div class="meta"><span class="tag ${task.difficulty}">${d.label}</span> ${esc(scheduleLabel(task))}</div>
+      <div class="meta"><span class="tag ${task.difficulty}">${d.label}</span> ${esc(scheduleLabel(task))}${bell(task)}</div>
     </div>
     <div class="xp">+${xp} XP</div>
   </div>`;
@@ -83,6 +92,15 @@ function greeting() {
   return 'Good evening 🌆';
 }
 
+function deadlineText(g, t) {
+  if (!g.deadline) return '';
+  const left = daysBetween(t, g.deadline);
+  if (left < 0) return `ended ${fmtDate(g.deadline)}`;
+  if (left === 0) return 'ends today';
+  if (left === 1) return '1 day left';
+  return `${left} days left`;
+}
+
 const VIEWS = {
   // ---------------------------------------------------------------- Today
   today(s, stats, lv) {
@@ -92,6 +110,10 @@ const VIEWS = {
     const back = backlogItems(s, t);
     const doneCount = items.filter(i => i.done).length;
     const hasTasks = liveTasks(s).length > 0;
+    const goals = liveGoals(s)
+      .map(g => ({ g, p: goalProgress(s, g, t, stats.dailyXP) }))
+      .filter(x => x.p.status === 'active')
+      .slice(0, 3);
 
     return `
       <section class="card">
@@ -101,6 +123,12 @@ const VIEWS = {
         </div>
         ${levelBar(lv)}
       </section>
+
+      ${goals.length ? `<section class="card" data-action="go" data-view="goals" style="cursor:pointer">
+        <h3>🎯 Goals</h3>
+        <div class="mini-goals">${goals.map(({ g, p }) => `<div class="mini-goal">
+          <span>${esc(g.title)}</span><span>${esc(p.text)}</span>${bar(p.pct)}</div>`).join('')}</div>
+      </section>` : ''}
 
       ${back.length ? `<div class="banner">🌙 ${back.length} ${back.length === 1 ? 'task is' : 'tasks are'} waiting in your backlog. No rush, pick ${back.length === 1 ? 'it' : 'one'} up whenever you're ready.</div>` : ''}
 
@@ -138,7 +166,7 @@ const VIEWS = {
     const row = x => `<button class="item" data-action="edit-task" data-task="${x.id}">
       <div class="body">
         <div class="title">${esc(x.title)}</div>
-        <div class="meta"><span class="tag ${x.difficulty}">${DIFFICULTY[x.difficulty].label}</span> ${esc(scheduleLabel(x))}</div>
+        <div class="meta"><span class="tag ${x.difficulty}">${DIFFICULTY[x.difficulty].label}</span> ${esc(scheduleLabel(x))}${bell(x)}</div>
       </div>
       <div class="xp">+${DIFFICULTY[x.difficulty].xp}</div><span class="chev">›</span>
     </button>`;
@@ -165,6 +193,51 @@ const VIEWS = {
       <button class="fab" data-action="new-task" aria-label="Add task">+</button>`;
   },
 
+  // ---------------------------------------------------------------- Goals
+  goals(s, stats) {
+    const t = today();
+    const all = liveGoals(s).map(g => ({ g, p: goalProgress(s, g, t, stats.dailyXP) }));
+    const active = all.filter(x => x.p.status === 'active');
+    const finished = all.filter(x => x.p.status !== 'active')
+      .sort((a, b) => (b.g.completedAt || b.g.deadline || '').localeCompare(a.g.completedAt || a.g.deadline || ''));
+
+    const card = ({ g, p }) => {
+      const type = GOAL_TYPES[g.type];
+      const meta = [type.label, deadlineText(g, t), `+${goalReward(g)} XP`].filter(Boolean).join(' · ');
+      let status = '';
+      if (p.status === 'achieved') status = `<span class="status done">Reached 🎉</span>`;
+      else if (p.status === 'ended') status = `<span class="status">Time's up</span>`;
+      else if (g.type === 'rate') status = p.value >= p.target ? `<span class="status good">On track</span>` : `<span class="status">Below target</span>`;
+      else status = `<span class="status">${Math.round(p.pct * 100)}%</span>`;
+
+      const counter = g.type === 'count' && p.status === 'active' ? `<div class="counter">
+          <button class="btn small ghost" data-action="goal-add" data-goal="${g.id}" data-amount="-1" aria-label="Minus one">−1</button>
+          <button class="btn small primary" data-action="goal-add" data-goal="${g.id}" data-amount="1" aria-label="Plus one">+1</button>
+        </div>` : '';
+
+      return `<div class="goal ${p.status}">
+        <div class="goal-head">
+          <div class="gicon">${type.icon}</div>
+          <div class="gbody"><div class="gtitle">${esc(g.title)}</div><div class="gmeta">${esc(meta)}</div></div>
+          ${status}
+          <button class="goal-edit" data-action="edit-goal" data-goal="${g.id}" aria-label="Edit goal">✎</button>
+        </div>
+        ${bar(p.pct)}
+        <div class="goal-foot">
+          <div><div class="gval">${esc(p.text)}</div>${p.sub ? `<div class="gsub">${esc(p.sub)}</div>` : ''}</div>
+          ${counter}
+        </div>
+        ${p.status === 'ended' ? `<div class="gsub" style="margin-top:6px">You still made progress 💜 Edit the goal to give yourself more time.</div>` : ''}
+      </div>`;
+    };
+
+    return `
+      ${active.length ? active.map(card).join('') : `<div class="empty">No goals yet. Tap <b>+</b> to set one.<br>
+        <span class="small">Examples: "Read 12 books", "Walk 14 times in a row", "Finish 80% of my tasks this month".</span></div>`}
+      ${finished.length ? `<details ${active.length ? '' : 'open'}><summary>Finished goals (${finished.length})</summary>${finished.map(card).join('')}</details>` : ''}
+      <button class="fab" data-action="new-goal" aria-label="Add goal">+</button>`;
+  },
+
   // ---------------------------------------------------------------- Progress
   progress(s, stats, lv) {
     return `
@@ -173,7 +246,7 @@ const VIEWS = {
         <div class="tile"><b>${stats.totalXP.toLocaleString()}</b><span>Total XP</span></div>
         <div class="tile"><b>${stats.streak}</b><span>Day streak</span></div>
         <div class="tile"><b>${stats.taskCount}</b><span>Tasks done</span></div>
-        <div class="tile"><b>${stats.maxDayXP}</b><span>Best day (XP)</span></div>
+        <div class="tile"><b>${stats.goalsCompleted}</b><span>Goals reached</span></div>
       </div>
 
       <section class="card">
@@ -191,22 +264,31 @@ const VIEWS = {
   // ---------------------------------------------------------------- Achievements
   achievements(s, stats) {
     const unlocked = ACHIEVEMENTS.filter(a => s.achievements[a.id]).length;
-    const cards = ACHIEVEMENTS.map(a => {
+    const badge = a => {
       const got = s.achievements[a.id];
+      if (a.secret && !got) {
+        return `<div class="badge locked secret"><div class="icon">❔</div><div>
+          <div class="bname">Secret achievement</div>
+          <div class="bdesc">Keep playing to discover it.</div></div></div>`;
+      }
       const val = Math.min(a.value(stats), a.target);
-      const pct = Math.round((val / a.target) * 100);
       return `<div class="badge ${got ? 'unlocked' : 'locked'}">
         <div class="icon">${a.icon}</div>
         <div>
           <div class="bname">${a.name}</div>
-          <div class="bdesc">${a.desc}</div>
-          <div class="bar"><i style="width:${got ? 100 : pct}%"></i></div>
+          <div class="bdesc">${esc(a.desc)}</div>
+          ${bar(got ? 1 : val / a.target)}
           <div class="bmeta">${got ? `Unlocked ${fmtDate(got.slice(0, 10))}` : `${val.toLocaleString()} / ${a.target.toLocaleString()}`}</div>
         </div>
       </div>`;
-    }).join('');
+    };
     return `<div class="section" style="margin-top:4px"><span>Achievements</span><span>${unlocked} / ${ACHIEVEMENTS.length}</span></div>
-      <div class="badges">${cards}</div>`;
+      ${ACHIEVEMENT_GROUPS.map(gr => {
+        const list = ACHIEVEMENTS.filter(a => a.group === gr.id);
+        const got = list.filter(a => s.achievements[a.id]).length;
+        return `<div class="section"><span>${gr.name}</span><span>${got} / ${list.length}</span></div>
+          <div class="badges">${list.map(badge).join('')}</div>`;
+      }).join('')}`;
   },
 
   // ---------------------------------------------------------------- Settings
@@ -215,7 +297,7 @@ const VIEWS = {
     let syncHtml;
     if (!syncEnabled()) {
       syncHtml = `<p class="muted" style="margin:0">Sync isn't set up yet, so your data is only saved in <b>this browser</b>.
-        Follow <b>SETUP.md</b> in the project to connect Supabase (about 10 minutes) and use Life Quest on all your devices.</p>`;
+        Follow <b>SETUP.md</b> in the project to connect Supabase.</p>`;
     } else if (!si.email) {
       syncHtml = `<p class="muted" style="margin:0">Log in to sync your data across devices. You'll get a login link by email, no password needed.</p>
         <form class="login" id="loginForm">
@@ -234,9 +316,24 @@ const VIEWS = {
           <button class="btn ghost" data-action="sign-out">Log out</button>
         </div>`;
     }
+    const r = s.settings.reminders || {};
 
     return `
       <section class="card"><h3>☁️ Sync</h3>${syncHtml}</section>
+
+      <section class="card">
+        <h3>🔔 Reminders</h3>
+        <div id="pushCard"><p class="small">Checking…</p></div>
+        <div class="setting" style="margin-top:14px">
+          <div><div>Daily check-in</div><div class="small">A gentle morning note with what's on today, if anything is waiting</div></div>
+          <label class="switch"><input type="checkbox" id="dailyToggle" ${r.daily !== false ? 'checked' : ''}><span></span></label>
+        </div>
+        <div class="setting">
+          <div class="small">Check-in time</div>
+          <input type="time" id="dailyTime" value="${esc(r.dailyTime || '09:00')}">
+        </div>
+        <p class="small" style="margin-bottom:0">Per-task reminders: open a task and set a 🔔 reminder time.</p>
+      </section>
 
       <section class="card">
         <h3>Preferences</h3>
@@ -259,12 +356,46 @@ const VIEWS = {
         <h3>How XP works</h3>
         <div class="small">
           ${Object.values(DIFFICULTY).map(d => `${d.label}: <b>${d.xp} XP</b>`).join(' · ')}<br>
+          Reaching a goal gives 5× bonus XP (e.g. a Hard goal = 250 XP).<br>
           Each level needs a bit more XP than the one before (100, 150, 200…).<br>
           Missed tasks go to the backlog. Doing them still gives full XP, or you can let them go.
         </div>
       </section>`;
   },
 };
+
+async function renderPushCard() {
+  const el = $('#pushCard');
+  if (!el) return;
+  const st = await pushStatus();
+  if (!$('#pushCard')) return;
+  const msg = pushMessage ? `<p class="small">${esc(pushMessage)}</p>` : '';
+  const html = {
+    'unsupported': `<p class="small" style="margin:0">This browser can't show push notifications. Try Chrome, Firefox, Edge or Safari.</p>`,
+    'needs-install': `<div class="notice">📱 On iPhone, notifications only work from the Home Screen app:<br>
+      1. Tap <b>Share</b> (the square with the arrow)<br>
+      2. Tap <b>Add to Home Screen</b><br>
+      3. Open Life Quest from your Home Screen and come back here.</div>`,
+    'signed-out': `<p class="small" style="margin:0">Log in above first, then you can turn on reminders.</p>`,
+    'denied': `<div class="notice">Notifications are blocked for this site. Allow them in your ${isIOS() ? 'iPhone Settings → Notifications → Life Quest' : 'browser\'s site settings'}, then come back here.</div>`,
+    'off': `<p class="small" style="margin-top:0">Reminders are off on this device. Turn them on for each device where you want them.</p>
+      <button class="btn primary" data-action="push-on" ${pushBusy ? 'disabled' : ''}>Turn on notifications</button>`,
+    'on': `<p style="margin:0 0 10px">✓ Notifications are on for this device</p>
+      <div class="btn-row">
+        <button class="btn" data-action="push-test" ${pushBusy ? 'disabled' : ''}>Send test notification</button>
+        <button class="btn ghost" data-action="push-off" ${pushBusy ? 'disabled' : ''}>Turn off</button>
+      </div>`,
+  }[st];
+  el.innerHTML = html + msg;
+}
+
+async function pushAction(fn, okMessage) {
+  pushBusy = true; pushMessage = ''; renderPushCard();
+  try { await fn(); pushMessage = okMessage; }
+  catch (e) { pushMessage = '⚠️ ' + (e.message || e); }
+  pushBusy = false;
+  renderPushCard();
+}
 
 // ======================================================================
 // Heatmap & charts
@@ -322,7 +453,6 @@ function drawCharts(stats) {
   Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const t = today();
 
-  // Last 30 days
   const days = Array.from({ length: 30 }, (_, i) => addDays(t, i - 29));
   charts.push(new Chart($('#c30'), {
     type: 'bar',
@@ -337,7 +467,6 @@ function drawCharts(stats) {
     },
   }));
 
-  // By difficulty
   const keys = Object.keys(DIFFICULTY);
   const total = keys.reduce((n, k) => n + stats.byDiff[k], 0);
   charts.push(new Chart($('#cDiff'), {
@@ -356,7 +485,6 @@ function drawCharts(stats) {
     },
   }));
 
-  // Per week (12 weeks)
   const ws = weekStart(t);
   const weeks = Array.from({ length: 12 }, (_, i) => addDays(ws, (i - 11) * 7));
   const weekXP = weeks.map(w => Array.from({ length: 7 }, (_, i) => stats.dailyXP[addDays(w, i)] || 0).reduce((a, b) => a + b, 0));
@@ -380,12 +508,22 @@ function drawCharts(stats) {
 // ======================================================================
 // Actions
 // ======================================================================
+// Runs a change and marks "Clean Slate" if it emptied the backlog
+function withBacklogCheck(fn) {
+  const before = backlogItems(getState(), today()).length;
+  update(fn);
+  if (before > 0 && backlogItems(getState(), today()).length === 0 && !getState().flags?.cleanSlate) {
+    update(s => { s.flags = s.flags || {}; s.flags.cleanSlate = now(); });
+    toast('🧼 Backlog empty. Clean slate!');
+  }
+}
+
 function complete(task, date, fromBacklog, el) {
   if (!task) return;
   const rect = el?.getBoundingClientRect();
   const before = computeStats(getState()).level;
   const xp = DIFFICULTY[task.difficulty].xp;
-  update(s => {
+  withBacklogCheck(s => {
     s.completions.push({
       id: uid(), taskId: task.id, taskTitle: task.title, date, doneOn: today(),
       completedAt: now(), updatedAt: now(), kind: 'done', xp, difficulty: task.difficulty, fromBacklog,
@@ -405,7 +543,7 @@ function undo(compId) {
 
 function letGo(task, date) {
   if (!task) return;
-  update(s => {
+  withBacklogCheck(s => {
     s.completions.push({
       id: uid(), taskId: task.id, taskTitle: task.title, date, doneOn: today(),
       completedAt: now(), updatedAt: now(), kind: 'skipped', xp: 0, difficulty: task.difficulty, fromBacklog: true,
@@ -414,13 +552,48 @@ function letGo(task, date) {
   toast('Let go. That\'s okay 💜');
 }
 
-function checkAchievements() {
+function addToGoal(goalId, amount, el) {
+  const rect = el?.getBoundingClientRect();
+  update(s => {
+    s.goalLogs = s.goalLogs || [];
+    s.goalLogs.push({ id: uid(), goalId, amount, at: now(), updatedAt: now() });
+  });
+  if (amount > 0 && getState().settings.celebrate && rect) floatText(rect, `+${amount}`);
+}
+
+// Award goals that were just reached (bonus XP), and achievements
+function checkProgress() {
   const s = getState();
-  const stats = computeStats(s);
-  const fresh = ACHIEVEMENTS.filter(a => !s.achievements[a.id] && a.value(stats) >= a.target);
+  const t = today();
+  let stats = computeStats(s);
+  const reached = liveGoals(s).filter(g => !g.completedAt && goalProgress(s, g, t, stats.dailyXP).status === 'achieved');
+  if (reached.length) {
+    update(st => {
+      for (const r of reached) {
+        const g = st.goals.find(x => x.id === r.id);
+        g.completedAt = now(); g.updatedAt = now();
+        const id = 'goal-' + g.id; // same id on every device, so it's never counted twice
+        if (!st.completions.some(c => c.id === id)) {
+          st.completions.push({
+            id, kind: 'goal', goalId: g.id, taskTitle: g.title, xp: goalReward(g),
+            date: t, doneOn: t, completedAt: now(), updatedAt: now(),
+          });
+        }
+      }
+    });
+    reached.forEach(g => toast(`🎯 <b>Goal reached:</b> ${esc(g.title)}! +${goalReward(g)} XP`, true));
+    stats = computeStats(getState());
+  }
+
+  const fresh = ACHIEVEMENTS.filter(a => !getState().achievements[a.id] && a.value(stats) >= a.target);
   if (!fresh.length) return;
   update(st => { fresh.forEach(a => { st.achievements[a.id] = now(); }); });
-  fresh.forEach(a => toast(`${a.icon} Achievement unlocked: <b>${esc(a.name)}</b>`, true));
+  // Several at once (e.g. after an update) → one calm message instead of a pile
+  if (fresh.length > 3) {
+    toast(`🏆 <b>${fresh.length} new achievements</b> unlocked: ${fresh.map(a => a.icon).join(' ')}<br><span class="small">See them under Badges.</span>`, true);
+  } else {
+    fresh.forEach(a => toast(`${a.icon} ${a.secret ? 'Secret achievement' : 'Achievement'} unlocked: <b>${esc(a.name)}</b>`, true));
+  }
 }
 
 // ---------- feedback ----------
@@ -432,19 +605,24 @@ function toast(html, big = false) {
   setTimeout(() => el.remove(), big ? 4500 : 2800);
 }
 
-function celebrate(rect, xp) {
-  if (!getState().settings.celebrate || !rect) return;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+function floatText(rect, text) {
+  if (reducedMotion()) return;
+  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   const f = document.createElement('div');
   f.className = 'float-xp';
-  f.textContent = `+${xp} XP`;
+  f.textContent = text;
   f.style.left = `${x + 18}px`; f.style.top = `${y - 12}px`;
   document.body.appendChild(f);
   f.animate([{ transform: 'translateY(0)', opacity: 1 }, { transform: 'translateY(-46px)', opacity: 0 }],
     { duration: 1000, easing: 'ease-out' }).onfinish = () => f.remove();
+}
 
+function celebrate(rect, xp) {
+  if (!getState().settings.celebrate || !rect || reducedMotion()) return;
+  floatText(rect, `+${xp} XP`);
+  const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   const colors = ['#8b7cf6', '#4ade80', '#facc15', '#fb923c', '#f87171', '#60a5fa'];
   for (let i = 0; i < 22; i++) {
     const p = document.createElement('i');
@@ -468,8 +646,9 @@ const form = $('#taskForm');
 let editing = null, fType = 'daily', fDays = new Set(), fDiff = 'easy';
 
 $('#dayChips').innerHTML = WEEKDAYS.map(w => `<button type="button" data-day="${w.d}" title="${w.long}">${w.short}</button>`).join('');
-$('#diffSeg').innerHTML = Object.entries(DIFFICULTY).map(([k, d]) =>
-  `<button type="button" data-diff="${k}">${d.label}<small>${d.xp} XP</small></button>`).join('');
+const diffButtons = mult => Object.entries(DIFFICULTY).map(([k, d]) =>
+  `<button type="button" data-diff="${k}">${d.label}<small>${d.xp * mult} XP</small></button>`).join('');
+$('#diffSeg').innerHTML = diffButtons(1);
 
 function openTaskDialog(task) {
   editing = task || null;
@@ -481,6 +660,7 @@ function openTaskDialog(task) {
   fDiff = task?.difficulty || 'easy';
   form.elements.dayOfMonth.value = task?.dayOfMonth || new Date().getDate();
   form.elements.dueDate.value = task?.dueDate || '';
+  form.elements.reminderTime.value = task?.reminderTime || '';
   $('#deleteTaskBtn').hidden = !task;
   syncForm();
   dialog.showModal();
@@ -531,6 +711,7 @@ form.addEventListener('submit', e => {
     days: fType === 'weekly' ? [...fDays].sort() : [],
     dayOfMonth: fType === 'monthly' ? dom : null,
     dueDate: fType === 'once' ? (form.elements.dueDate.value || null) : null,
+    reminderTime: form.elements.reminderTime.value || null,
   };
   update(s => {
     if (editing) {
@@ -545,33 +726,148 @@ form.addEventListener('submit', e => {
     }
   });
   dialog.close();
-  if (!editing) toast(`Added <b>${esc(title)}</b>`);
+  if (!editing) toast(`Added <b>${esc(title)}</b>${data.reminderTime ? ` · 🔔 ${esc(data.reminderTime)}` : ''}`);
+});
+
+// ======================================================================
+// Goal dialog
+// ======================================================================
+const gDialog = $('#goalDialog');
+const gForm = $('#goalForm');
+let gEditing = null, gType = 'count', gDiff = 'medium';
+const GOAL_HINTS = {
+  count: 'Count something up yourself, e.g. books read or € saved.',
+  streak: 'Do a task every time it\'s scheduled, or earn enough XP, a number of times in a row.',
+  rate: 'Finish at least a percentage of your scheduled tasks before the end date.',
+};
+$('#goalDiffSeg').innerHTML = diffButtons(5);
+
+function taskOptions(selected, first) {
+  return first + liveTasks(getState()).filter(t => t.type !== 'once')
+    .map(t => `<option value="${t.id}" ${t.id === selected ? 'selected' : ''}>${esc(t.title)} (${esc(scheduleLabel(t))})</option>`).join('');
+}
+
+function openGoalDialog(goal) {
+  gEditing = goal || null;
+  gForm.reset();
+  $('#goalDialogTitle').textContent = goal ? 'Edit goal' : 'New goal';
+  gForm.elements.goalName.value = goal?.title || '';
+  gType = goal?.type || 'count';
+  gDiff = goal?.difficulty || 'medium';
+  gForm.elements.countTarget.value = goal?.type === 'count' ? goal.target : 10;
+  gForm.elements.countUnit.value = goal?.unit || '';
+  $('#streakSource').innerHTML = taskOptions(goal?.taskId, `<option value="xp" ${goal?.source === 'xp' ? 'selected' : ''}>Days with enough XP</option>`);
+  gForm.elements.streakTarget.value = goal?.type === 'streak' ? goal.target : 7;
+  gForm.elements.xpThreshold.value = goal?.xpThreshold || 50;
+  $('#rateScope').innerHTML = taskOptions(goal?.scope, `<option value="all" ${!goal?.scope || goal.scope === 'all' ? 'selected' : ''}>All my tasks</option>`);
+  gForm.elements.ratePct.value = goal?.targetPct || 80;
+  gForm.elements.startDate.value = goal?.startDate || today();
+  gForm.elements.deadline.value = goal?.deadline || '';
+  $('#deleteGoalBtn').hidden = !goal;
+  syncGoalForm();
+  gDialog.showModal();
+  if (!goal) gForm.elements.goalName.focus();
+}
+
+function syncGoalForm() {
+  gForm.querySelectorAll('#goalTypeSeg button').forEach(b => b.classList.toggle('on', b.dataset.gtype === gType));
+  gForm.querySelectorAll('.gwhen').forEach(el => el.classList.toggle('show', el.dataset.gwhen === gType));
+  gForm.querySelectorAll('#goalDiffSeg button').forEach(b => b.classList.toggle('on', b.dataset.diff === gDiff));
+  $('#goalTypeHint').textContent = GOAL_HINTS[gType];
+  $('#xpThresholdField').style.display = $('#streakSource').value === 'xp' ? '' : 'none';
+  $('#deadlineLabel').innerHTML = gType === 'rate' ? 'End date' : 'Deadline <em>(optional)</em>';
+}
+
+gForm.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.gtype) { gType = b.dataset.gtype; syncGoalForm(); }
+  else if (b.dataset.diff) { gDiff = b.dataset.diff; syncGoalForm(); }
+});
+$('#streakSource').addEventListener('change', syncGoalForm);
+$('#cancelGoalBtn').addEventListener('click', () => gDialog.close());
+gDialog.addEventListener('click', e => { if (e.target === gDialog) gDialog.close(); });
+
+$('#deleteGoalBtn').addEventListener('click', () => {
+  if (!gEditing) return;
+  if (!confirm(`Delete the goal "${gEditing.title}"? Bonus XP you already got stays.`)) return;
+  update(s => {
+    const g = s.goals.find(x => x.id === gEditing.id);
+    if (g) { g.deleted = true; g.updatedAt = now(); }
+  });
+  gDialog.close();
+});
+
+gForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = gForm.elements;
+  const title = f.goalName.value.trim();
+  if (!title) { f.goalName.focus(); return; }
+  const int = (v, min, max, def) => Math.min(max, Math.max(min, parseInt(v, 10) || def));
+  const data = { title, type: gType, difficulty: gDiff, deadline: f.deadline.value || null };
+
+  if (gType === 'count') Object.assign(data, { target: int(f.countTarget.value, 1, 1e9, 10), unit: f.countUnit.value.trim() });
+  if (gType === 'streak') {
+    const src = f.streakSource.value;
+    Object.assign(data, {
+      target: int(f.streakTarget.value, 2, 10000, 7),
+      source: src === 'xp' ? 'xp' : 'task',
+      taskId: src === 'xp' ? null : src,
+      xpThreshold: int(f.xpThreshold.value, 10, 10000, 50),
+      startDate: gEditing?.startDate || today(),
+    });
+  }
+  if (gType === 'rate') {
+    if (!data.deadline) { toast('Pick an end date for this goal 🙂'); f.deadline.focus(); return; }
+    const start = f.startDate.value || today();
+    if (data.deadline < start) { toast('The end date should be after the start date'); return; }
+    Object.assign(data, { scope: f.rateScope.value, targetPct: int(f.ratePct.value, 1, 100, 80), startDate: start });
+  }
+
+  update(s => {
+    s.goals = s.goals || [];
+    if (gEditing) {
+      const g = s.goals.find(x => x.id === gEditing.id);
+      if (g) Object.assign(g, data, { updatedAt: now() });
+    } else {
+      s.goals.push({ id: uid(), ...data, createdAt: now(), updatedAt: now() });
+    }
+  });
+  gDialog.close();
+  if (!gEditing) toast(`🎯 New goal: <b>${esc(title)}</b>`);
 });
 
 // ======================================================================
 // Global events
 // ======================================================================
+function go(v) {
+  view = v;
+  try { localStorage.setItem('lifequest:view', view); } catch { /* ignore */ }
+  render();
+  window.scrollTo(0, 0);
+}
+
 document.addEventListener('click', e => {
   const tab = e.target.closest('#tabs button');
-  if (tab) {
-    view = tab.dataset.view;
-    try { localStorage.setItem('lifequest:view', view); } catch { /* ignore */ }
-    render();
-    window.scrollTo(0, 0);
-    return;
-  }
+  if (tab) { go(tab.dataset.view); return; }
   const b = e.target.closest('[data-action]');
   if (!b) return;
-  const task = getState().tasks.find(t => t.id === b.dataset.task);
+  const st = getState();
+  const task = st.tasks.find(t => t.id === b.dataset.task);
+  const goal = (st.goals || []).find(g => g.id === b.dataset.goal);
   switch (b.dataset.action) {
+    case 'go': go(b.dataset.view); break;
     case 'complete': complete(task, b.dataset.date, false, b); break;
     case 'complete-backlog': complete(task, b.dataset.date, true, b); break;
     case 'undo': undo(b.dataset.comp); break;
     case 'let-go': letGo(task, b.dataset.date); break;
     case 'new-task': openTaskDialog(); break;
     case 'edit-task': openTaskDialog(task); break;
+    case 'new-goal': openGoalDialog(); break;
+    case 'edit-goal': openGoalDialog(goal); break;
+    case 'goal-add': addToGoal(b.dataset.goal, +b.dataset.amount, b); break;
     case 'heat-day': {
-      const stats = computeStats(getState());
+      const stats = computeStats(st);
       const ds = b.dataset.date;
       document.querySelectorAll('.heat i.sel').forEach(x => x.classList.remove('sel'));
       b.classList.add('sel');
@@ -582,15 +878,24 @@ document.addEventListener('click', e => {
     case 'sync-now': syncNow(); break;
     case 'sign-out': signOut(); break;
     case 'export': exportData(); break;
+    case 'push-on': pushAction(enablePush, 'Done! Tap "Send test notification" to check it works.'); break;
+    case 'push-off': pushAction(disablePush, 'Notifications are off for this device.'); break;
+    case 'push-test': pushAction(sendTestPush, 'Sent! It should appear within a few seconds.'); break;
   }
 });
 
 document.addEventListener('change', e => {
-  if (e.target.id === 'celebrateToggle') {
+  const id = e.target.id;
+  if (id === 'celebrateToggle') {
     const on = e.target.checked;
     update(s => { s.settings.celebrate = on; s.settings.updatedAt = now(); });
   }
-  if (e.target.id === 'importFile' && e.target.files[0]) {
+  if (id === 'dailyToggle' || id === 'dailyTime') {
+    const daily = $('#dailyToggle').checked;
+    const dailyTime = $('#dailyTime').value || '09:00';
+    update(s => { s.settings.reminders = { ...(s.settings.reminders || {}), daily, dailyTime }; s.settings.updatedAt = now(); });
+  }
+  if (id === 'importFile' && e.target.files[0]) {
     e.target.files[0].text().then(txt => {
       try { importData(txt); toast('Backup loaded ✓'); } catch { toast('That file doesn\'t look like a Life Quest backup.'); }
     });
@@ -616,12 +921,19 @@ onSyncChange(si => {
   if (view === 'settings') render();
 });
 
-onChange(() => { render(); checkAchievements(); });
+onChange(() => { render(); checkProgress(); });
+
+// The reminder server needs to know your time zone
+const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+if (tz && getState().settings.timezone !== tz) {
+  update(s => { s.settings.timezone = tz; s.settings.updatedAt = now(); });
+}
 
 // Re-render when the day changes (e.g. app left open overnight)
 let lastDay = today();
-setInterval(() => { if (today() !== lastDay) { lastDay = today(); render(); } }, 60_000);
+setInterval(() => { if (today() !== lastDay) { lastDay = today(); render(); checkProgress(); } }, 60_000);
 
+registerServiceWorker();
 render();
-checkAchievements();
+checkProgress();
 initSync();

@@ -8,7 +8,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Life Quest</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
-  <link rel="stylesheet" href="css/style.css?v=4">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css?v=5">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -23,6 +25,7 @@
   <nav class="tabs" id="tabs">
     <button data-view="today">☀️<span>Today</span></button>
     <button data-view="tasks">📋<span>Tasks</span></button>
+    <button data-view="goals">🎯<span>Goals</span></button>
     <button data-view="progress">📈<span>Progress</span></button>
     <button data-view="achievements">🏆<span>Badges</span></button>
     <button data-view="settings">⚙️<span>Settings</span></button>
@@ -71,6 +74,12 @@
         <div class="diff" id="diffSeg"></div>
       </div>
 
+      <label class="field">
+        <span>🔔 Reminder <em>(optional)</em></span>
+        <input type="time" name="reminderTime">
+        <small>You get a notification at this time if the task isn't done yet. One-time tasks need a due date for this.</small>
+      </label>
+
       <div class="dialog-actions">
         <button type="button" class="btn danger ghost" id="deleteTaskBtn">Delete</button>
         <span class="spacer"></span>
@@ -80,8 +89,69 @@
     </form>
   </dialog>
 
+  <dialog id="goalDialog">
+    <form id="goalForm" novalidate>
+      <h2 id="goalDialogTitle">New goal</h2>
+
+      <label class="field">
+        <span>Goal</span>
+        <input name="goalName" maxlength="80" placeholder="e.g. Read 12 books" autocomplete="off" required>
+      </label>
+
+      <div class="field">
+        <span>Type</span>
+        <div class="seg seg3" id="goalTypeSeg">
+          <button type="button" data-gtype="count">🔢 Count</button>
+          <button type="button" data-gtype="streak">🔥 Streak</button>
+          <button type="button" data-gtype="rate">📊 Completion %</button>
+        </div>
+        <small id="goalTypeHint"></small>
+      </div>
+
+      <div class="gwhen" data-gwhen="count">
+        <div class="field-row">
+          <label class="field"><span>Target</span><input type="number" name="countTarget" min="1" value="10" inputmode="numeric"></label>
+          <label class="field"><span>Unit <em>(optional)</em></span><input name="countUnit" maxlength="20" placeholder="books" autocomplete="off"></label>
+        </div>
+      </div>
+
+      <div class="gwhen" data-gwhen="streak">
+        <label class="field"><span>What should be in a row?</span><select name="streakSource" id="streakSource"></select></label>
+        <div class="field-row">
+          <label class="field"><span>How many in a row?</span><input type="number" name="streakTarget" min="2" value="7" inputmode="numeric"></label>
+          <label class="field" id="xpThresholdField"><span>XP per day</span><input type="number" name="xpThreshold" min="10" step="5" value="50" inputmode="numeric"></label>
+        </div>
+      </div>
+
+      <div class="gwhen" data-gwhen="rate">
+        <label class="field"><span>Which tasks?</span><select name="rateScope" id="rateScope"></select></label>
+        <div class="field-row">
+          <label class="field"><span>Target %</span><input type="number" name="ratePct" min="1" max="100" value="80" inputmode="numeric"></label>
+          <label class="field"><span>Start</span><input type="date" name="startDate"></label>
+        </div>
+      </div>
+
+      <label class="field">
+        <span id="deadlineLabel">Deadline <em>(optional)</em></span>
+        <input type="date" name="deadline">
+      </label>
+
+      <div class="field">
+        <span>Difficulty <em>(bonus XP when you reach it)</em></span>
+        <div class="diff" id="goalDiffSeg"></div>
+      </div>
+
+      <div class="dialog-actions">
+        <button type="button" class="btn danger ghost" id="deleteGoalBtn">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="cancelGoalBtn">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=4"></script>
+  <script type="module" src="js/app.js?v=5"></script>
 </body>
 </html>
