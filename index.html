@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=15">
+  <link rel="stylesheet" href="css/style.css?v=16">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -237,6 +237,28 @@
     </div>
   </dialog>
 
+  <dialog id="grandDialog">
+    <form id="grandForm" novalidate>
+      <h2 id="grandTitle">New grand reward</h2>
+      <div class="field-row" style="grid-template-columns:72px 1fr">
+        <label class="field"><span>Icon</span><input name="icon" maxlength="4" placeholder="🖨️" autocomplete="off"></label>
+        <label class="field"><span>Grand reward</span><input name="name" maxlength="50" placeholder="e.g. A 3D printer" autocomplete="off" required></label>
+      </div>
+      <label class="field"><span>XP needed</span><input type="number" name="target" min="100" max="10000000" step="100" value="20000" inputmode="numeric"></label>
+      <div class="chips idea-chips">
+        <button type="button" class="vbtn" data-gtarget="5000">5,000</button><button type="button" class="vbtn" data-gtarget="10000">10,000</button>
+        <button type="button" class="vbtn" data-gtarget="20000">20,000</button><button type="button" class="vbtn" data-gtarget="50000">50,000</button>
+      </div>
+      <small id="grandHint"></small>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger ghost" id="deleteGrandBtn">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="cancelGrandBtn">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="rewardDialog">
     <form id="rewardForm" novalidate>
       <h2 id="rewardTitle">New reward</h2>
@@ -309,6 +331,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=15"></script>
+  <script type="module" src="js/app.js?v=16"></script>
 </body>
 </html>

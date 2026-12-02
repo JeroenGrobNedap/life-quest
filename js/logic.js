@@ -371,6 +371,20 @@ export function goalProgress(s, g, ds, dailyXP, ix = buildIndex(s)) {
   return { value, target, pct, status, text, sub };
 }
 
+// ---------- grand rewards (big XP targets, no coins spent) ----------
+export const liveGrand = s => (s.grand || []).filter(g => !g.deleted);
+export const grandBonus = g => Math.round((g.target || 0) / 10);
+// XP earned since the grand reward was added
+export function grandProgress(s, g) {
+  const from = g.createdAt || '';
+  let xp = 0;
+  for (const c of s.completions) {
+    if (c.deleted || !c.xp || c.kind === 'moved') continue;
+    if ((c.completedAt || (c.doneOn || '') + 'T23:59') >= from) xp += c.xp;
+  }
+  return { xp, pct: Math.min(1, xp / (g.target || 1)), reached: xp >= (g.target || 1) };
+}
+
 // ---------- focus timer ----------
 function focusStats(s) {
   const list = (s.sessions || []).filter(x => !x.deleted);
@@ -478,6 +492,8 @@ export function computeStats(s, ix = buildIndex(s)) {
     honestSkips: skips.length,
     snoozes: (s.snoozes || []).filter(x => !x.deleted).length,
     snoozesByTask: (s.snoozes || []).filter(x => !x.deleted).reduce((m, x) => { m[x.taskTitle] = (m[x.taskTitle] || 0) + 1; return m; }, {}),
+    coinBonus: (s.grand || []).filter(g => !g.deleted && g.claimedAt).reduce((a, g) => a + grandBonus(g), 0),
+    grandClaimed: (s.grand || []).filter(g => !g.deleted && g.claimedAt).length,
     coinsSpent: (s.purchases || []).filter(p => !p.deleted).reduce((a, p) => a + (p.cost || 0), 0),
     purchases: (s.purchases || []).filter(p => !p.deleted).length,
     diceWins: live.filter(c => c.kind === 'bonus' && c.source === 'dice').length,
@@ -554,6 +570,7 @@ export const ACHIEVEMENTS = [
   A('habits', 'routine30',     '⚙️', 'Well-Oiled Machine',    'Finish a whole routine 30 times',          30,    s => s.routinesDone),
   A('habits', 'start5',        '⏱️', 'Just Start',            'Use the 2-minute start 5 times',           5,     s => s.quickStarts),
   A('habits', 'focus300',      '🧘', 'Deep Focus',            'Spend 5 hours in focus timers',            300,   s => s.focusMinutes),
+  A('habits', 'grand1',        '🌠', 'Dream Come True',       'Claim a grand reward',                     1,     s => s.grandClaimed),
   A('habits', 'shop1',         '🛍️', 'Treat Yourself',        'Buy a reward with your coins',             1,     s => s.purchases),
   A('habits', 'dice10',        '🎲', 'Lucky Roller',          'Finish your dice task 10 times',           10,    s => s.diceWins),
   A('habits', 'harder1',       '💪', 'Extra Mile',            'Do the harder version of a task',          1,     s => s.harderDone),

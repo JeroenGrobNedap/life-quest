@@ -3,13 +3,13 @@ import {
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
-  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions,
-} from './logic.js?v=15';
+  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions, liveGrand, grandProgress, grandBonus,
+} from './logic.js?v=16';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=15';
+} from './store.js?v=16';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -47,6 +47,15 @@ function render() {
 
 function bar(pct) {
   return `<div class="bar"><i style="width:${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%"></i></div>`;
+}
+
+function grandMini(s) {
+  return liveGrand(s).filter(g => !g.claimedAt).slice(0, 2).map(g => {
+    const p = grandProgress(s, g);
+    return `<button class="grand-mini" data-action="go" data-view="achievements">
+      <span>${esc(g.icon || '🌠')} ${esc(g.title)}</span><span>${p.reached ? '🎉 Ready to claim!' : `${Math.round(p.pct * 100)}%`}</span>
+      <div class="grand-bar thin"><i style="width:${(p.pct * 100).toFixed(1)}%"></i></div></button>`;
+  }).join('');
 }
 
 function levelBar(lv) {
@@ -267,6 +276,7 @@ const VIEWS = {
           <div class="today-xp"><b>+${stats.dailyXP[t] || 0}</b><span>XP today</span></div>
         </div>
         ${levelBar(lv)}
+        ${grandMini(s)}
         ${!holiday ? `<div class="hero-actions">
           ${openCount || back.length || any.some(i => !i.comp) ? `<button class="btn small primary" data-action="what-now">🧭 What now?</button>` : ''}
           ${diceFor(s, t) ? `<span class="dice-done">🎲 ${esc(diceFor(s, t).title)}: 2× XP</span>` : openCount ? `<button class="btn small ghost" data-action="roll-dice">🎲 Roll the dice</button>` : ''}
@@ -474,7 +484,8 @@ const VIEWS = {
         </div>
       </div>`;
     };
-    return `${shopCard(s, stats)}
+    return `${grandCard(s, stats)}
+      ${shopCard(s, stats)}
       <div class="section" style="margin-top:4px"><span>Achievements</span><span>${unlocked} / ${ACHIEVEMENTS.length}</span></div>
       ${ACHIEVEMENT_GROUPS.map(gr => {
         const list = ACHIEVEMENTS.filter(a => a.group === gr.id);
@@ -630,7 +641,56 @@ const REWARD_IDEAS = [
   ['📺', 'One episode of a show', 100], ['🍫', 'A nice snack', 50], ['🎮', 'One hour of gaming', 150],
   ['☕', 'Fancy coffee out', 200], ['🥡', 'Order takeaway', 500], ['🛍️', 'Buy something small I want', 1000],
 ];
-const coinsOf = stats => stats.totalXP - stats.coinsSpent;
+const coinsOf = stats => stats.totalXP + stats.coinBonus - stats.coinsSpent;
+
+// Days of XP at the recent pace (last 28 days)
+function paceText(stats, left) {
+  let xp = 0;
+  for (let i = 0; i < 28; i++) xp += stats.dailyXP[addDays(today(), -i)] || 0;
+  const perDay = xp / 28;
+  if (perDay < 1) return 'Earn some XP and I can estimate how long it takes';
+  const days = Math.ceil(left / perDay);
+  if (days <= 1) return 'About a day to go at your current pace';
+  if (days < 14) return `About ${days} days to go at your current pace`;
+  if (days < 70) return `About ${Math.round(days / 7)} weeks to go at your current pace`;
+  return `About ${Math.round(days / 30)} months to go at your current pace`;
+}
+
+function grandCard(s, stats) {
+  const all = liveGrand(s);
+  const active = all.filter(g => !g.claimedAt);
+  const shelf = all.filter(g => g.claimedAt).sort((a, b) => b.claimedAt.localeCompare(a.claimedAt));
+  const one = g => {
+    const p = grandProgress(s, g);
+    return `<div class="grand ${p.reached ? 'ready' : ''}">
+      <button class="grand-head" data-action="edit-grand" data-grand="${g.id}" title="Edit">
+        <span class="gicon">${esc(g.icon || '🌠')}</span>
+        <span><b>${esc(g.title)}</b><br><span class="small">${p.xp.toLocaleString()} / ${g.target.toLocaleString()} XP · +${grandBonus(g).toLocaleString()} 🪙 bonus</span></span>
+      </button>
+      <div class="grand-bar"><i style="width:${(p.pct * 100).toFixed(1)}%"></i></div>
+      ${p.reached
+        ? `<button class="btn primary" data-action="claim-grand" data-grand="${g.id}">🎉 You did it! Claim it</button>`
+        : `<div class="small">${Math.round(p.pct * 100)}% · ${paceText(stats, g.target - p.xp)}</div>`}
+    </div>`;
+  };
+  return `<section class="card">
+    <h3>🌠 Grand rewards</h3>
+    <p class="small" style="margin-top:0">Something big to work toward, like a 3D printer. It fills with the XP you earn after adding it. No coins are spent, and you get a coin bonus when you claim it.</p>
+    ${active.map(one).join('')}
+    <button class="btn small" data-action="new-grand">+ Add grand reward</button>
+    ${shelf.length ? `<div class="section"><span>🏆 Trophy shelf</span><span>${shelf.length}</span></div>
+      <div class="shelf">${shelf.map(g => `<div class="trophy"><span class="gicon">${esc(g.icon || '🌠')}</span><span><b>${esc(g.title)}</b><br><span class="small">${g.target.toLocaleString()} XP · claimed ${fmtDate(g.claimedAt.slice(0, 10))}</span></span></div>`).join('')}</div>` : ''}
+  </section>`;
+}
+
+function claimGrand(id, el) {
+  const g = liveGrand(getState()).find(x => x.id === id);
+  if (!g || g.claimedAt) return;
+  update(s => { const x = s.grand.find(y => y.id === id); x.claimedAt = now(); x.updatedAt = now(); });
+  const rect = el?.getBoundingClientRect();
+  celebrate(rect, 0); setTimeout(() => celebrate(rect, 0), 350); setTimeout(() => celebrate(rect, 0), 700);
+  toast(`🌠 <b>${esc(g.title)}</b> is yours! You earned every bit of it. +${grandBonus(g).toLocaleString()} 🪙`, true);
+}
 
 function shopCard(s, stats) {
   const coins = coinsOf(stats);
@@ -992,6 +1052,12 @@ function checkProgress() {
     });
     reached.forEach(g => toast(`🎯 <b>Goal reached:</b> ${esc(g.title)}! +${goalReward(g)} XP`, true));
     stats = computeStats(getState());
+  }
+
+  const nowReached = liveGrand(getState()).filter(g => !g.claimedAt && !g.reachedAt && grandProgress(getState(), g).reached);
+  if (nowReached.length) {
+    update(st => nowReached.forEach(g => { const x = st.grand.find(y => y.id === g.id); x.reachedAt = now(); x.updatedAt = now(); }));
+    nowReached.forEach(g => toast(`🌠 <b>${esc(g.title)}</b> reached! Go to Rewards to claim it 🎉`, true));
   }
 
   const fresh = ACHIEVEMENTS.filter(a => !getState().achievements[a.id] && a.value(stats) >= a.target);
@@ -1574,6 +1640,54 @@ wForm.addEventListener('submit', e => {
 });
 
 // ======================================================================
+// Grand reward dialog
+// ======================================================================
+const gwDialog = $('#grandDialog');
+const gwForm = $('#grandForm');
+let gwEditing = null;
+function openGrandDialog(g) {
+  gwEditing = g || null;
+  gwForm.reset();
+  $('#grandTitle').textContent = g ? 'Edit grand reward' : 'New grand reward';
+  gwForm.elements.icon.value = g?.icon || '';
+  gwForm.elements.name.value = g?.title || '';
+  gwForm.elements.target.value = g?.target || 20000;
+  $('#deleteGrandBtn').hidden = !g;
+  syncGrandHint();
+  gwDialog.showModal();
+  if (!g) gwForm.elements.name.focus();
+}
+function syncGrandHint() {
+  const t = Math.max(100, parseInt(gwForm.elements.target.value, 10) || 0);
+  $('#grandHint').textContent = `${paceText(computeStats(getState()), t)}. Bonus when you claim it: +${Math.round(t / 10).toLocaleString()} 🪙`;
+}
+gwForm.elements.target.addEventListener('input', syncGrandHint);
+gwForm.addEventListener('click', e => {
+  const b = e.target.closest('[data-gtarget]');
+  if (b) { gwForm.elements.target.value = b.dataset.gtarget; syncGrandHint(); }
+});
+$('#cancelGrandBtn').addEventListener('click', () => gwDialog.close());
+gwDialog.addEventListener('click', e => { if (e.target === gwDialog) gwDialog.close(); });
+$('#deleteGrandBtn').addEventListener('click', () => {
+  if (!gwEditing || !confirm(`Delete the grand reward "${gwEditing.title}"? Your XP stays.`)) return;
+  update(s => { const g = s.grand.find(x => x.id === gwEditing.id); if (g) { g.deleted = true; g.updatedAt = now(); } });
+  gwDialog.close();
+});
+gwForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const title = gwForm.elements.name.value.trim();
+  if (!title) { gwForm.elements.name.focus(); return; }
+  const data = { title, icon: gwForm.elements.icon.value.trim() || '🌠', target: Math.max(100, Math.min(10000000, parseInt(gwForm.elements.target.value, 10) || 20000)) };
+  update(s => {
+    s.grand = s.grand || [];
+    if (gwEditing) { const g = s.grand.find(x => x.id === gwEditing.id); if (g) Object.assign(g, data, { updatedAt: now() }); }
+    else s.grand.push({ id: uid(), ...data, createdAt: now(), updatedAt: now() });
+  });
+  gwDialog.close();
+  if (!gwEditing) toast(`🌠 <b>${esc(title)}</b> added. Every task brings it closer!`);
+});
+
+// ======================================================================
 // Daily dice: one task a day gives double XP
 // ======================================================================
 const diceFor = (s, d) => (s.dice || []).find(x => !x.deleted && x.date === d);
@@ -1857,6 +1971,9 @@ document.addEventListener('click', e => {
     case 'new-reward': openRewardDialog(); break;
     case 'edit-reward': openRewardDialog((st.rewards || []).find(r => r.id === b.dataset.reward)); break;
     case 'add-reward-idea': update(x => { x.rewards = x.rewards || []; x.rewards.push({ id: uid(), icon: b.dataset.icon, title: b.dataset.title, cost: +b.dataset.cost, updatedAt: now() }); }); break;
+    case 'new-grand': openGrandDialog(); break;
+    case 'edit-grand': openGrandDialog(liveGrand(st).find(g => g.id === b.dataset.grand)); break;
+    case 'claim-grand': claimGrand(b.dataset.grand, b); break;
     case 'buy-reward': buyReward(b.dataset.reward, b); break;
     case 'undo-purchase': update(x => { const p = x.purchases.find(y => y.id === b.dataset.purchase); if (p) { p.deleted = true; p.updatedAt = now(); } }); toast('Coins given back 🪙'); break;
     case 'roll-dice': rollDice(b); break;

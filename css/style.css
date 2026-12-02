@@ -503,3 +503,15 @@ body.has-timer main { padding-bottom: 170px; }
 .remind-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0; }
 .snooze-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 @media (max-width: 420px) { .snooze-row { grid-template-columns: repeat(2, 1fr); } .remind-actions { grid-template-columns: 1fr; } }
+
+/* ---------- v16: grand rewards ---------- */
+.grand { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-bottom: 10px; display: grid; gap: 8px; }
+.grand.ready { border-color: var(--medium); box-shadow: 0 0 0 1px var(--medium) inset; }
+.grand-head { display: flex; gap: 10px; align-items: center; background: none; border: 0; padding: 0; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.gicon { font-size: 1.8rem; line-height: 1; }
+.grand-bar { height: 12px; background: var(--g0); border-radius: 999px; overflow: hidden; }
+.grand-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--medium)); border-radius: inherit; }
+.grand-bar.thin { height: 5px; grid-column: 1 / -1; }
+.grand-mini { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; width: 100%; margin-top: 10px; background: none; border: 0; padding: 0; color: var(--muted); font: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
+.shelf { display: grid; gap: 6px; }
+.trophy { display: flex; gap: 10px; align-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
