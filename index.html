@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=18">
+  <link rel="stylesheet" href="css/style.css?v=19">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -195,7 +195,7 @@
         <button type="button" class="sheet-btn partial" data-sheet="partial"><span>◐ Did part of it</span><small id="sheetPartialXP"></small></button>
         <button type="button" class="sheet-btn moved" data-sheet="move" id="sheetMoveBtn"><span>➜ Move to tomorrow</span><small>No XP, not a miss</small></button>
       </div>
-      <div class="sheet-label">Couldn't do it <small>+5 XP for being honest</small></div>
+      <div class="sheet-label">Couldn't do it <small id="honestXPLabel">+5 XP for being honest</small></div>
       <div class="reasons" id="sheetReasons"></div>
       <div class="sheet-other" id="sheetOther" hidden>
         <input id="sheetNote" maxlength="80" placeholder="What happened? (optional)" autocomplete="off">
@@ -234,6 +234,10 @@
       </div>
       <div class="dialog-actions"><button type="button" class="btn ghost" data-remind="more">More options…</button><span class="spacer"></span><button type="button" class="btn ghost" data-remind="close">Close</button></div>
     </div>
+  </dialog>
+
+  <dialog id="chestDialog" aria-label="Level-up chest">
+    <div class="sheet"><div id="chestBody"></div></div>
   </dialog>
 
   <dialog id="recapDialog" aria-labelledby="recapTitle">
@@ -362,6 +366,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=18"></script>
+  <script type="module" src="js/app.js?v=19"></script>
 </body>
 </html>

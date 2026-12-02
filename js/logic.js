@@ -555,6 +555,9 @@ export function computeStats(s, ix = buildIndex(s)) {
     newYear: activeDays.some(x => x.endsWith('-01-01')) ? 1 : 0,
   };
   stats.level = levelInfo(totalXP).level;
+  stats.levelCoins = levelCoinsTotal(stats.level);
+  stats.perks = perkState(stats.level, dailyXP, ix, t);
+  stats.chestsOpened = liveChests(s).length;
   return stats;
 }
 const done = list => list.filter(c => c.kind === 'done');
@@ -613,6 +616,7 @@ export const ACHIEVEMENTS = [
   A('exercise', 'exmin600',    '⏱️', 'Ten Hours Strong',      'Exercise for 10 hours in total',           600,   s => s.exMinutes),
   A('exercise', 'exweeks4',    '📆', 'Four Weeks Moving',     'Work out at least once a week, 4 weeks in a row', 4, s => s.exWeekStreak),
   A('exercise', 'legend1',     '🟣', 'Legendary',             'Complete a Legendary (500 XP) task',       1,     s => s.byDiff.legendary),
+  A('habits', 'chest10',       '🗝️', 'Treasure Hunter',       'Open 10 level-up chests',                  10,    s => s.chestsOpened),
   A('habits', 'grand1',        '🌠', 'Dream Come True',       'Claim a grand reward',                     1,     s => s.grandClaimed),
   A('habits', 'shop1',         '🛍️', 'Treat Yourself',        'Buy a reward with your coins',             1,     s => s.purchases),
   A('habits', 'dice10',        '🎲', 'Lucky Roller',          'Finish your dice task 10 times',           10,    s => s.diceWins),
@@ -725,4 +729,103 @@ export function periodStats(s, stats, key, ix = buildIndex(s)) {
     xpSeries: buckets.map(b => b.from > r.to ? null : sumDays(b, d => stats.dailyXP[d] || 0)),
     exSeries: buckets.map(b => b.from > r.to ? null : workouts.filter(x => x.date >= b.from && x.date <= b.to).reduce((a, x) => a + (x.minutes || 0), 0)),
   };
+}
+
+// ---------- levels: titles, coins, perks, chests ----------
+export const TITLES = [
+  [1, 'Wanderer'], [3, 'Apprentice'], [5, 'Adventurer'], [8, 'Explorer'], [10, 'Ranger'], [15, 'Knight'],
+  [20, 'Hero'], [25, 'Champion'], [30, 'Guardian'], [40, 'Mythic'], [50, 'Legend'],
+];
+export const titleFor = lvl => TITLES.filter(([l]) => lvl >= l).pop()[1];
+export const nextTitle = lvl => TITLES.find(([l]) => l > lvl);
+
+// Coins for reaching a level. Special levels give more (like Runescape slayer streaks).
+export function levelCoins(l) {
+  if (l < 2) return 0;
+  const m = l % 100 === 0 ? 25 : l % 50 === 0 ? 15 : l % 25 === 0 ? 10 : l % 10 === 0 ? 5 : l % 5 === 0 ? 3 : 1;
+  return 20 * m;
+}
+export const levelCoinsTotal = lvl => { let n = 0; for (let l = 2; l <= lvl; l++) n += levelCoins(l); return n; };
+export const goldenLevel = l => l % 5 === 0;
+
+export const PERKS = [
+  { level: 5,  id: 'reroll',   icon: '🎲', name: 'Re-roll',      desc: 'Re-roll the daily dice once a day' },
+  { level: 10, id: 'honest',   icon: '🤝', name: 'Kind honesty', desc: 'Honest skips give 10 XP instead of 5' },
+  { level: 15, id: 'discount', icon: '🏷️', name: 'Discount',     desc: 'Shop rewards cost 10% less' },
+  { level: 20, id: 'backlog',  icon: '🧹', name: 'Backlog hero', desc: 'Backlog tasks give +10 XP extra' },
+  { level: 25, id: 'golden',   icon: '✨', name: 'Golden dice',  desc: 'Your lucky task gives triple XP' },
+];
+export const PERK_NAP_DAYS = 7;
+
+// Perks fall asleep one by one (highest first) for every 7 quiet days, and each
+// active day wakes one up. Holiday, time-away and low-energy days don't count.
+function perkState(level, dailyXP, ix, t) {
+  const unlocked = PERKS.filter(p => level >= p.level);
+  const first = Object.keys(dailyXP).filter(d => dailyXP[d] > 0).sort()[0];
+  let idle = 0, asleep = 0;
+  if (first) {
+    const away = d => ix.away.some(a => d >= a.from && d <= a.to) || ix.low.has(d);
+    for (let d = first; d <= t; d = addDays(d, 1)) {
+      if ((dailyXP[d] || 0) > 0) { idle = 0; asleep = Math.max(0, asleep - 1); }
+      else if (d === t || away(d)) continue; // today isn't over yet
+      else if (++idle % PERK_NAP_DAYS === 0) asleep = Math.min(unlocked.length, asleep + 1);
+    }
+  }
+  asleep = Math.min(asleep, unlocked.length);
+  const awake = unlocked.slice(0, unlocked.length - asleep).map(p => p.id);
+  return { unlocked: unlocked.map(p => p.id), awake, asleep, idle, napIn: PERK_NAP_DAYS - (idle % PERK_NAP_DAYS) };
+}
+
+// Level-up chest contents
+export const CHEST_TREATS = [
+  ['🍫', 'Your favourite snack, no guilt'], ['🎮', 'A guilt-free hour of gaming'], ['📺', 'An episode of your comfort show'],
+  ['☕', 'A fancy coffee or tea'], ['🛁', 'A long hot shower or bath'], ['😴', 'A nap, no alarm needed'],
+  ['🎧', 'A new album, start to finish'], ['🚶', 'A slow walk somewhere nice, no goal'], ['🍕', 'Pick dinner tonight, whatever you want'],
+  ['🛋️', 'An hour of doing absolutely nothing'], ['🧸', 'Time with your special interest, no rush'], ['🍦', 'Ice cream (or a treat you like better)'],
+  ['📖', 'Read for fun for 30 minutes'], ['🎬', 'Watch a film you love'], ['🧩', 'Play a game you haven\'t played in a while'],
+  ['🌳', 'Sit outside for a bit'], ['🎨', 'Make something just for fun'], ['🛌', 'A slow, lazy morning'],
+  ['📞', 'Message someone you like'], ['🥤', 'Your favourite drink'], ['🎵', 'Make a playlist for your mood'],
+  ['🕯️', 'A cosy evening with a candle and a blanket'], ['🍰', 'A slice of cake'], ['🧘', 'A no-tasks hour, phone on silent'],
+];
+export const CHEST_BIG = [
+  ['🥡', 'Order takeaway from your favourite place'], ['🛍️', 'Buy something small you\'ve wanted'], ['🎟️', 'A day out: cinema, museum or something fun'],
+  ['📚', 'Buy a new book or game'], ['🍽️', 'Eat out somewhere nice'], ['🏖️', 'A full lazy day, nothing planned'],
+  ['🎁', 'Buy yourself a gift up to €25'], ['🧁', 'A bakery trip, pick anything'], ['🕹️', 'A whole evening of gaming'],
+  ['💆', 'A massage or a proper pamper session'],
+];
+export const UNLOCKS = [
+  { id: 'accent-teal',  type: 'accent', icon: '🟢', label: 'Teal accent',   colors: ['#2dd4bf', '#14b8a6'] },
+  { id: 'accent-rose',  type: 'accent', icon: '🌸', label: 'Rose accent',   colors: ['#f472b6', '#ec4899'] },
+  { id: 'accent-amber', type: 'accent', icon: '🟠', label: 'Amber accent',  colors: ['#f59e0b', '#d97706'] },
+  { id: 'accent-sky',   type: 'accent', icon: '🔵', label: 'Sky accent',    colors: ['#38bdf8', '#0ea5e9'] },
+  { id: 'accent-lime',  type: 'accent', icon: '🍏', label: 'Lime accent',   colors: ['#a3e635', '#84cc16'] },
+  { id: 'accent-gold',  type: 'accent', icon: '🟡', label: 'Gold accent',   colors: ['#facc15', '#eab308'] },
+  { id: 'confetti-stars',    type: 'confetti', icon: '⭐', label: 'Star confetti',    chars: ['⭐', '🌟'] },
+  { id: 'confetti-hearts',   type: 'confetti', icon: '💜', label: 'Heart confetti',   chars: ['💜', '💙', '💚', '💛'] },
+  { id: 'confetti-sparkles', type: 'confetti', icon: '✨', label: 'Sparkle confetti', chars: ['✨', '💫'] },
+  { id: 'confetti-gold',     type: 'confetti', icon: '🪙', label: 'Gold confetti',    colors: ['#facc15', '#fde68a', '#eab308', '#fbbf24'] },
+  { id: 'confetti-party',    type: 'confetti', icon: '🎉', label: 'Party confetti',   chars: ['🎉', '🎊', '🥳'] },
+];
+export const DEFAULT_ACCENT = ['#8b7cf6', '#7461ef'];
+export const liveChests = s => (s.chests || []).filter(c => !c.deleted);
+export const ownedUnlocks = s => new Set(liveChests(s).filter(c => c.kind === 'unlock').map(c => c.key));
+export function chestReward(c) {
+  if (c.kind === 'unlock') { const u = UNLOCKS.find(x => x.id === c.key); return u ? { icon: u.icon, text: `New: ${u.label}` } : { icon: '🎁', text: 'A surprise' }; }
+  const list = c.kind === 'big' ? CHEST_BIG : CHEST_TREATS;
+  const [icon, text] = list[c.key] || ['🎁', 'A treat of your choice'];
+  return { icon, text };
+}
+// Pick something for a chest (not the same as `not`)
+export function drawChest(s, level, not) {
+  const owned = ownedUnlocks(s);
+  const recent = liveChests(s).sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || '')).slice(0, 6).map(c => c.kind + c.key);
+  const avoid = x => recent.includes(x) || x === not;
+  const pick = (kind, list) => {
+    const keys = list.map((_, i) => i).filter(i => !avoid(kind + i));
+    return { kind, key: (keys.length ? keys : list.map((_, i) => i))[Math.floor(Math.random() * (keys.length || list.length))] };
+  };
+  if (goldenLevel(level)) return pick('big', CHEST_BIG);
+  const unlocks = UNLOCKS.filter(u => !owned.has(u.id) && 'unlock' + u.id !== not);
+  if (unlocks.length && Math.random() < 0.4) return { kind: 'unlock', key: unlocks[Math.floor(Math.random() * unlocks.length)].id };
+  return pick('treat', CHEST_TREATS);
 }

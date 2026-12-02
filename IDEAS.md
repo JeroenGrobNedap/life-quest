@@ -13,3 +13,6 @@ One tap per day (😫 😐 🙂 😄). Progress could later show patterns, like 
 
 ## Sensory-friendly settings
 Turn off animations and confetti, use calmer colours, or show fewer things on screen.
+
+## A companion that grows
+A plant, creature or little character that changes as you level up. It never shrinks or dies after a bad week.

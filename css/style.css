@@ -536,3 +536,26 @@ body.has-timer main { padding-bottom: 170px; }
 .period-bar { margin: 16px 0 10px; }
 .period-seg button { font-size: 13px; padding: 8px 4px; }
 .period-dates { margin-top: 6px; text-align: center; }
+
+/* ---------- v19: levels, perks, chests, look ---------- */
+.level-card .level-top { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 8px; }
+.level-title { font-size: 1.6rem; font-weight: 700; color: var(--accent); line-height: 1.1; }
+.chest-btn { width: 100%; margin-top: 12px; }
+.chest-mini { display: block; margin-top: 8px; background: none; border: 0; padding: 0; color: var(--medium); font-size: .85rem; cursor: pointer; }
+.perk { display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.perk .picon { font-size: 1.3rem; text-align: center; }
+.perk .pstate { font-size: .85rem; color: var(--muted); }
+.perk.awake .pstate { color: var(--easy); font-weight: 700; }
+.perk.locked { opacity: .45; }
+.perk.asleep { opacity: .7; }
+.perk.asleep .picon { filter: grayscale(1); }
+.chest-reveal { text-align: center; padding: 8px 0 4px; }
+.chest-reveal .chest-icon { font-size: 3.6rem; margin: 10px 0 6px; animation: chestPop .5s cubic-bezier(.2,.9,.3,1.4); }
+.chest-reveal .chest-text { font-size: 1.15rem; font-weight: 600; margin-bottom: 6px; }
+.chest-reveal.golden .chest-icon { filter: drop-shadow(0 0 14px rgba(250, 204, 21, .6)); }
+.chest-reveal.golden > .small:first-child { color: var(--medium); }
+@keyframes chestPop { from { transform: scale(.3) rotate(-12deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .chest-reveal .chest-icon { animation: none; } }
+.look-chips .vbtn.on { border-color: var(--accent); background: var(--accent); color: #fff; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
+.confetti.emoji { width: auto; height: auto; background: none; font-size: 15px; font-style: normal; line-height: 1; }

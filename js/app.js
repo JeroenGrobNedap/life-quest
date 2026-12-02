@@ -4,13 +4,14 @@ import {
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
   liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions, liveGrand, grandProgress, grandBonus, EX_TYPES, liveWorkouts, workoutXP,
-  PERIODS, periodStats,
-} from './logic.js?v=18';
+  PERIODS, periodStats, titleFor, nextTitle, levelCoins, goldenLevel, PERKS, PERK_NAP_DAYS, UNLOCKS, DEFAULT_ACCENT,
+  liveChests, ownedUnlocks, chestReward, drawChest,
+} from './logic.js?v=19';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=18';
+} from './store.js?v=19';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -33,7 +34,9 @@ function render() {
   const s = getState();
   const stats = computeStats(s);
   const lv = levelInfo(stats.totalXP);
-  $('#levelPill').innerHTML = `Lv <b>${lv.level}</b> · ${stats.totalXP.toLocaleString()} XP`;
+  $('#levelPill').innerHTML = `Lv <b>${lv.level}</b> · ${titleFor(lv.level)} · ${stats.totalXP.toLocaleString()} XP`;
+  applyLook(s);
+  const hl = $('#honestXPLabel'); if (hl) hl.textContent = `+${honestXP(stats)} XP for being honest`;
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
 
   charts.forEach(c => c.destroy());
@@ -62,10 +65,12 @@ function grandMini(s) {
   }).join('');
 }
 
-function levelBar(lv) {
+function levelBar(lv, s) {
+  const waiting = waitingChests(s, lv.level).length;
   return `<div class="lvl">
-    <div class="lvl-row"><span>Level <b>${lv.level}</b></span><span>${lv.into} / ${lv.need} XP to level ${lv.level + 1}</span></div>
+    <div class="lvl-row"><span>Level <b>${lv.level}</b> · ${titleFor(lv.level)}</span><span>${lv.into} / ${lv.need} XP to level ${lv.level + 1}</span></div>
     ${bar(lv.into / lv.need)}
+    ${waiting ? `<button class="chest-mini" data-action="go" data-view="achievements">🎁 ${waiting} level-up chest${waiting > 1 ? 's' : ''} to open</button>` : ''}
   </div>`;
 }
 
@@ -279,11 +284,11 @@ const VIEWS = {
           <div><div class="greet">${greeting()}</div><div class="muted">${fmtDate(t, true)}</div></div>
           <div class="today-xp"><b>+${stats.dailyXP[t] || 0}</b><span>XP today</span></div>
         </div>
-        ${levelBar(lv)}
+        ${levelBar(lv, s)}
         ${grandMini(s)}
         ${!holiday ? `<div class="hero-actions">
           ${openCount || back.length || any.some(i => !i.comp) ? `<button class="btn small primary" data-action="what-now">🧭 What now?</button>` : ''}
-          ${diceFor(s, t) ? `<span class="dice-done">🎲 ${esc(diceFor(s, t).title)}: 2× XP</span>` : openCount ? `<button class="btn small ghost" data-action="roll-dice">🎲 Roll the dice</button>` : ''}
+          ${diceFor(s, t) ? `<span class="dice-done">🎲 ${esc(diceFor(s, t).title)}: ${perkOn('golden', stats) ? 3 : 2}× XP</span>${canReroll(s, stats) ? `<button class="btn small ghost" data-action="reroll-dice" title="Perk: re-roll once a day">🔄 Re-roll</button>` : ''}` : openCount ? `<button class="btn small ghost" data-action="roll-dice">🎲 Roll the dice</button>` : ''}
           <button class="btn small ${low ? 'primary' : 'ghost'}" data-action="low-energy" aria-pressed="${low}">🔋 ${low ? 'Low-energy day: on' : 'Low-energy day'}</button>
         </div>` : ''}
       </section>
@@ -512,7 +517,7 @@ const VIEWS = {
   },
 
   // ---------------------------------------------------------------- Achievements
-  achievements(s, stats) {
+  achievements(s, stats, lv) {
     const unlocked = ACHIEVEMENTS.filter(a => s.achievements[a.id]).length;
     const badge = a => {
       const got = s.achievements[a.id];
@@ -532,7 +537,8 @@ const VIEWS = {
         </div>
       </div>`;
     };
-    return `${grandCard(s, stats)}
+    return `${levelCard(s, stats, lv)}
+      ${grandCard(s, stats)}
       ${shopCard(s, stats)}
       <div class="section" style="margin-top:4px"><span>Achievements</span><span>${unlocked} / ${ACHIEVEMENTS.length}</span></div>
       ${ACHIEVEMENT_GROUPS.map(gr => {
@@ -613,6 +619,8 @@ const VIEWS = {
         ${s.settings.skipReasons ? '<button class="btn ghost small" data-action="reset-reasons" style="margin-top:8px;padding-left:0">Reset to defaults</button>' : ''}
       </section>
 
+      ${lookCard(s)}
+
       <section class="card">
         <h3>Preferences</h3>
         <div class="setting">
@@ -689,7 +697,123 @@ const REWARD_IDEAS = [
   ['📺', 'One episode of a show', 100], ['🍫', 'A nice snack', 50], ['🎮', 'One hour of gaming', 150],
   ['☕', 'Fancy coffee out', 200], ['🥡', 'Order takeaway', 500], ['🛍️', 'Buy something small I want', 1000],
 ];
-const coinsOf = stats => stats.totalXP + stats.coinBonus - stats.coinsSpent;
+const coinsOf = stats => stats.totalXP + stats.coinBonus + stats.levelCoins - stats.coinsSpent;
+
+// ---------- levels: perks, chests, look ----------
+const perkOn = (id, stats = computeStats(getState())) => stats.perks.awake.includes(id);
+const honestXP = (stats) => perkOn('honest', stats) ? 10 : HONEST_XP;
+const priceOf = (r, stats) => perkOn('discount', stats) ? Math.round(r.cost * 0.9) : r.cost;
+const waitingChests = (s, level) => {
+  const have = new Set(liveChests(s).map(c => c.level));
+  const out = [];
+  for (let l = 2; l <= level; l++) if (!have.has(l)) out.push(l);
+  return out;
+};
+
+function levelUpToast(after) {
+  const perk = PERKS.find(p => p.level === after);
+  const newTitle = titleFor(after) !== titleFor(after - 1);
+  toast(`🎉 <b>Level up!</b> You're now level ${after}${newTitle ? ` and a <b>${titleFor(after)}</b>` : ''}.
+    +${levelCoins(after)} 🪙${levelCoins(after) > 20 ? ' (special level!)' : ''} and a ${goldenLevel(after) ? '✨ golden ' : ''}chest 🎁 on the Rewards tab.
+    ${perk ? `<br>New perk: ${perk.icon} <b>${perk.name}</b>` : ''}`, true);
+}
+
+function applyLook(s) {
+  const owned = ownedUnlocks(s);
+  const u = UNLOCKS.find(x => x.id === s.settings.accent && owned.has(x.id));
+  const [a, b] = u ? u.colors : DEFAULT_ACCENT;
+  const root = document.documentElement.style;
+  if (root.getPropertyValue('--accent') !== a) { root.setProperty('--accent', a); root.setProperty('--accent-strong', b); }
+}
+
+function levelCard(s, stats, lv) {
+  const waiting = waitingChests(s, lv.level);
+  const nt = nextTitle(lv.level);
+  const nextPerk = PERKS.find(p => p.level > lv.level);
+  const next = lv.level + 1;
+  const pk = stats.perks;
+  const perkRow = p => {
+    const st = !pk.unlocked.includes(p.id) ? 'locked' : pk.awake.includes(p.id) ? 'awake' : 'asleep';
+    return `<div class="perk ${st}"><span class="picon">${p.icon}</span><span><b>${p.name}</b><br><span class="small">${p.desc}</span></span>
+      <span class="pstate">${st === 'locked' ? `Lv ${p.level}` : st === 'awake' ? '✓' : '💤'}</span></div>`;
+  };
+  const history = liveChests(s).sort((a, b) => b.level - a.level);
+  return `<section class="card level-card">
+    <div class="level-top">
+      <div><div class="small">Level ${lv.level}</div><div class="level-title">${titleFor(lv.level)}</div></div>
+      <div class="small" style="text-align:right">${lv.into} / ${lv.need} XP<br>to level ${next}</div>
+    </div>
+    ${bar(lv.into / lv.need)}
+    <p class="small" style="margin:8px 0 0">Level ${next} gives <b>+${levelCoins(next)} 🪙</b>${levelCoins(next) > 20 ? ' (special level!)' : ''} and a ${goldenLevel(next) ? '✨ golden ' : ''}chest${nextPerk?.level === next ? `, plus the <b>${nextPerk.name}</b> perk` : ''}${nt?.[0] === next ? `, and you become a <b>${nt[1]}</b>` : ''}.</p>
+    ${waiting.length ? `<button class="btn primary chest-btn" data-action="open-chest">🎁 Open ${goldenLevel(waiting[0]) ? 'golden ' : ''}chest · level ${waiting[0]}${waiting.length > 1 ? ` <span class="small">(${waiting.length} waiting)</span>` : ''}</button>` : ''}
+    <div class="section"><span>⚡ Perks</span><span>${pk.awake.length} / ${PERKS.length}</span></div>
+    ${PERKS.map(perkRow).join('')}
+    <p class="small" style="margin-bottom:0">${pk.asleep
+      ? `💤 ${pk.asleep} perk${pk.asleep > 1 ? 's are' : ' is'} asleep. Each day you do something wakes one up.`
+      : pk.unlocked.length ? `After ${PERK_NAP_DAYS} quiet days your highest perk takes a nap. Holidays and low-energy days don't count.` : `Your first perk comes at level 5.`}</p>
+    ${history.length ? `<details style="margin-top:10px"><summary class="small">Chest history (${history.length})</summary>
+      ${history.map(c => { const r = chestReward(c); return `<div class="purchase"><span>${r.icon} ${esc(r.text)} <span class="small">· level ${c.level}</span></span></div>`; }).join('')}
+    </details>` : ''}
+  </section>`;
+}
+
+const chestDialog = () => $('#chestDialog');
+function openChest() {
+  const s = getState();
+  const lvl = levelInfo(computeStats(s).totalXP).level;
+  const l = waitingChests(s, lvl)[0];
+  if (!l) return;
+  const pick = drawChest(s, l);
+  update(st => { st.chests = st.chests || []; st.chests.push({ id: 'chest-' + l, level: l, ...pick, rerolled: false, openedAt: now(), updatedAt: now() }); });
+  showChest('chest-' + l, true);
+}
+function showChest(id, fresh) {
+  const s = getState();
+  const c = liveChests(s).find(x => x.id === id);
+  if (!c) return;
+  const r = chestReward(c);
+  const more = waitingChests(s, levelInfo(computeStats(s).totalXP).level).length;
+  $('#chestBody').innerHTML = `<div class="chest-reveal ${goldenLevel(c.level) ? 'golden' : ''}">
+      <div class="small">${goldenLevel(c.level) ? '✨ Golden chest' : 'Chest'} · level ${c.level}</div>
+      <div class="chest-icon">${r.icon}</div>
+      <div class="chest-text">${esc(r.text)}</div>
+      ${c.kind === 'unlock' ? '<div class="small">Pick it in Settings → Look.</div>' : '<div class="small">You earned this. Enjoy it whenever you like 💜</div>'}
+    </div>
+    <div class="dialog-actions">
+      ${!c.rerolled ? `<button type="button" class="btn ghost" data-action="reroll-chest" data-chest="${c.id}">🔄 Re-roll (once)</button>` : ''}
+      <span class="spacer"></span>
+      ${more ? `<button type="button" class="btn" data-action="open-chest">Open next (${more})</button>` : ''}
+      <button type="button" class="btn primary" data-action="close-chest">Nice!</button>
+    </div>`;
+  if (!chestDialog().open) chestDialog().showModal();
+  if (fresh) setTimeout(() => celebrate($('.chest-icon')?.getBoundingClientRect(), 0), 120);
+}
+function rerollChest(id) {
+  const s = getState();
+  const c = liveChests(s).find(x => x.id === id);
+  if (!c || c.rerolled) return;
+  const pick = drawChest(s, c.level, c.kind + c.key);
+  update(st => { const x = st.chests.find(y => y.id === id); Object.assign(x, pick, { rerolled: true, updatedAt: now() }); });
+  showChest(id, true);
+}
+
+function canReroll(s, stats) {
+  const d = diceFor(s, today());
+  if (!d || d.rerolled || !perkOn('reroll', stats)) return false;
+  const task = s.tasks.find(x => x.id === d.taskId);
+  const comp = task && compFor(buildIndex(s), task, today());
+  return !comp;
+}
+function rerollDice() {
+  const s = getState(), t = today();
+  const d = diceFor(s, t);
+  if (!canReroll(s, computeStats(s))) return;
+  const open = todayItems(s, t).filter(i => i.status === 'open' && i.date === t && i.task.id !== d.taskId);
+  if (!open.length) { toast('No other open task to roll for 🙂'); return; }
+  const pick = open[Math.floor(Math.random() * open.length)];
+  update(st => { const x = st.dice.find(y => y.id === d.id); Object.assign(x, { taskId: pick.task.id, title: pick.task.title, rerolled: true, updatedAt: now() }); });
+  toast(`🎲 New lucky task: <b>${esc(pick.task.title)}</b>`, true);
+}
 
 // Days of XP at the recent pace (last 28 days)
 function paceText(stats, left) {
@@ -746,16 +870,17 @@ function shopCard(s, stats) {
   const ideas = REWARD_IDEAS.filter(([, t]) => !rewards.some(r => r.title === t));
   const recent = (s.purchases || []).filter(p => !p.deleted).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 5);
   const row = r => {
-    const can = coins >= r.cost;
+    const cost = priceOf(r, stats);
+    const can = coins >= cost;
     return `<div class="reward ${can ? 'can' : ''}">
       <button class="reward-name" data-action="edit-reward" data-reward="${r.id}" title="Edit"><span class="ricon">${esc(r.icon || '🎁')}</span> ${esc(r.title)}</button>
       <button class="btn small ${can ? 'primary' : 'ghost'}" data-action="buy-reward" data-reward="${r.id}" ${can ? '' : 'disabled'}>
-        ${can ? `Get · ${r.cost} 🪙` : `${r.cost - coins} 🪙 to go`}</button>
+        ${can ? `Get · ${cost} 🪙` : `${cost - coins} 🪙 to go`}</button>
     </div>`;
   };
   return `<section class="card">
     <div class="shop-top"><h3 style="margin:0">🎁 Reward shop</h3><div class="coins"><b>${coins.toLocaleString()}</b> 🪙</div></div>
-    <p class="small" style="margin-top:4px">Every XP gives 1 coin. Spending coins never lowers your XP or level.</p>
+    <p class="small" style="margin-top:4px">Every XP gives 1 coin, and every new level gives bonus coins. Spending coins never lowers your XP or level.${perkOn('discount', stats) ? ' 🏷️ Your discount perk takes 10% off.' : ''}</p>
     ${rewards.map(row).join('')}
     ${ideas.length ? `${rewards.length ? '<details><summary class="small">Ideas</summary>' : `<p class="small">Add rewards you'd really enjoy. Some ideas (tap to add):</p>`}
       <div class="chips idea-chips">${ideas.map(([i, t, c]) => `<button class="vbtn" data-action="add-reward-idea" data-icon="${i}" data-title="${esc(t)}" data-cost="${c}">${i} ${esc(t)} <b>${c}</b></button>`).join('')}</div>
@@ -771,14 +896,38 @@ function shopCard(s, stats) {
 function buyReward(id, el) {
   const s = getState();
   const r = (s.rewards || []).find(x => x.id === id);
-  if (!r || coinsOf(computeStats(s)) < r.cost) return;
-  if (!confirm(`Spend ${r.cost} coins on "${r.title}"?`)) return;
+  if (!r) return;
+  const stats = computeStats(s), cost = priceOf(r, stats);
+  if (coinsOf(stats) < cost) return;
+  if (!confirm(`Spend ${cost} coins on "${r.title}"?`)) return;
   update(st => {
     st.purchases = st.purchases || [];
-    st.purchases.push({ id: uid(), rewardId: r.id, title: r.title, icon: r.icon, cost: r.cost, at: now(), updatedAt: now() });
+    st.purchases.push({ id: uid(), rewardId: r.id, title: r.title, icon: r.icon, cost, at: now(), updatedAt: now() });
   });
   celebrate(el?.getBoundingClientRect(), 0, true);
   toast(`${esc(r.icon || '🎁')} Enjoy <b>${esc(r.title)}</b>! You earned it.`, true);
+}
+
+function lookCard(s) {
+  const owned = ownedUnlocks(s);
+  const accents = UNLOCKS.filter(u => u.type === 'accent' && owned.has(u.id));
+  const confetti = UNLOCKS.filter(u => u.type === 'confetti' && owned.has(u.id));
+  const curA = accents.some(u => u.id === s.settings.accent) ? s.settings.accent : '';
+  const curC = confetti.some(u => u.id === s.settings.confetti) ? s.settings.confetti : '';
+  return `<section class="card">
+    <h3>🎨 Look</h3>
+    <div class="small" style="margin-bottom:6px">Accent colour</div>
+    <div class="chips look-chips">
+      <button type="button" class="vbtn ${curA ? '' : 'on'}" data-action="set-look" data-kind="accent" data-id=""><i class="swatch" style="background:${DEFAULT_ACCENT[0]}"></i> Violet</button>
+      ${accents.map(u => `<button type="button" class="vbtn ${curA === u.id ? 'on' : ''}" data-action="set-look" data-kind="accent" data-id="${u.id}"><i class="swatch" style="background:${u.colors[0]}"></i> ${u.label.replace(' accent', '')}</button>`).join('')}
+    </div>
+    <div class="small" style="margin:12px 0 6px">Confetti</div>
+    <div class="chips look-chips">
+      <button type="button" class="vbtn ${curC ? '' : 'on'}" data-action="set-look" data-kind="confetti" data-id="">🎊 Classic</button>
+      ${confetti.map(u => `<button type="button" class="vbtn ${curC === u.id ? 'on' : ''}" data-action="set-look" data-kind="confetti" data-id="${u.id}">${u.icon} ${u.label.replace(' confetti', '')}</button>`).join('')}
+    </div>
+    <p class="small" style="margin-bottom:0">${owned.size} / ${UNLOCKS.length} unlocked. Open level-up chests on the Rewards tab to find more.</p>
+  </section>`;
 }
 
 function periodBar(p) {
@@ -965,7 +1114,7 @@ function record(task, date, kind, extra = {}, el) {
   });
   if (kind === 'done' || kind === 'partial') celebrate(rect, extra.xp, kind === 'partial');
   const after = computeStats(getState()).level;
-  if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
+  if (after > before) levelUpToast(after);
   if (task.exercise && (kind === 'done' || kind === 'partial')) setTimeout(() => openWorkout({ task, compId: id, date }), 450);
   return id;
 }
@@ -973,6 +1122,7 @@ function record(task, date, kind, extra = {}, el) {
 function complete(task, date, fromBacklog, el, versionKey = 'normal') {
   const v = taskVersions(task).find(x => x.key === versionKey) || taskVersions(task).find(x => x.key === 'normal');
   const extra = { xp: v.xp, fromBacklog };
+  if (fromBacklog && perkOn('backlog')) Object.assign(extra, { xp: v.xp + 10, perkBonus: 10 });
   if (v.key !== 'normal') Object.assign(extra, { version: v.key, difficulty: v.difficulty });
   record(task, date, 'done', extra, el);
 }
@@ -982,15 +1132,15 @@ function upgrade(task, compId, versionKey, el) {
   const c = getState().completions.find(x => x.id === compId);
   const v = taskVersions(task).find(x => x.key === versionKey);
   if (!c || !v) return;
-  const gain = v.xp - (c.xp || 0);
+  const gain = v.xp + (c.perkBonus || 0) - (c.xp || 0);
   const before = computeStats(getState()).level;
   update(s => {
     const x = s.completions.find(y => y.id === compId);
-    Object.assign(x, { version: v.key, difficulty: v.difficulty, xp: v.xp, updatedAt: now() });
+    Object.assign(x, { version: v.key, difficulty: v.difficulty, xp: v.xp + (x.perkBonus || 0), updatedAt: now() });
   });
   if (gain > 0) celebrate(el?.getBoundingClientRect(), gain, false);
   const after = computeStats(getState()).level;
-  if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
+  if (after > before) levelUpToast(after);
 }
 
 function undo(compId) {
@@ -1050,7 +1200,7 @@ function openSheet(task, date, backlog) {
   $('#sheetOther').hidden = true;
   $('#sheetNote').value = '';
   $('#sheetFreeInfo').innerHTML = usedFree
-    ? `You already used the free pass for ${date === today() ? 'today' : 'that day'}, so this one counts as missed for streaks and goals (you still get +${HONEST_XP} XP).`
+    ? `You already used the free pass for ${date === today() ? 'today' : 'that day'}, so this one counts as missed for streaks and goals (you still get +${honestXP()} XP).`
     : `🎟️ Free pass available: this skip won't break streaks or goals.`;
   sheet.showModal();
 }
@@ -1058,8 +1208,9 @@ function openSheet(task, date, backlog) {
 function skipWith(reason, note) {
   const { task, date, backlog } = sheetCtx;
   sheet.close();
-  record(task, date, 'skipped', { xp: HONEST_XP, reason, note: note || '', fromBacklog: !!backlog });
-  toast(`🤝 Thanks for being honest. +${HONEST_XP} XP`);
+  const xp = honestXP();
+  record(task, date, 'skipped', { xp, reason, note: note || '', fromBacklog: !!backlog });
+  toast(`🤝 Thanks for being honest. +${xp} XP`);
 }
 
 sheet.addEventListener('click', e => {
@@ -1162,12 +1313,15 @@ function celebrate(rect, xp, small = false) {
   if (!getState().settings.celebrate || !rect || reducedMotion()) return;
   if (xp) floatText(rect, `+${xp} XP`);
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-  const colors = ['#8b7cf6', '#4ade80', '#facc15', '#fb923c', '#f87171', '#60a5fa'];
+  const st = getState();
+  const style = ownedUnlocks(st).has(st.settings.confetti) ? UNLOCKS.find(u => u.id === st.settings.confetti) : null;
+  const colors = style?.colors || ['#8b7cf6', '#4ade80', '#facc15', '#fb923c', '#f87171', '#60a5fa'];
   for (let i = 0; i < (small ? 8 : 22); i++) {
     const p = document.createElement('i');
     p.className = 'confetti';
     p.style.left = `${x}px`; p.style.top = `${y}px`;
-    p.style.background = colors[i % colors.length];
+    if (style?.chars) { p.className = 'confetti emoji'; p.textContent = style.chars[i % style.chars.length]; }
+    else p.style.background = colors[i % colors.length];
     document.body.appendChild(p);
     const angle = Math.random() * Math.PI * 2, dist = 40 + Math.random() * 70;
     p.animate([
@@ -1802,7 +1956,7 @@ function saveWorkout(d) {
   if (extra && !c.workout) {
     toast(`${esc(d.icon)} Workout logged! +${workoutXP(d.minutes || 0)} XP`, true);
     const after = computeStats(getState()).level;
-    if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
+    if (after > before) levelUpToast(after);
   } else if (!c.workout) toast(`${esc(d.icon)} Workout noted 💪`);
 }
 
@@ -1890,7 +2044,7 @@ function syncDiceBonus() {
   if (!dice) return;
   const task = s.tasks.find(x => x.id === dice.taskId);
   const comp = task && compFor(buildIndex(s), task, t);
-  const want = comp && (comp.kind === 'done' || comp.kind === 'partial') ? comp.xp || 0 : 0;
+  const want = comp && (comp.kind === 'done' || comp.kind === 'partial') ? (comp.xp || 0) * (perkOn('golden') ? 2 : 1) : 0;
   const id = 'dice-bonus-' + t;
   const c = s.completions.find(x => x.id === id);
   const have = c && !c.deleted ? c.xp : 0;
@@ -2158,6 +2312,11 @@ document.addEventListener('click', e => {
     case 'buy-reward': buyReward(b.dataset.reward, b); break;
     case 'undo-purchase': update(x => { const p = x.purchases.find(y => y.id === b.dataset.purchase); if (p) { p.deleted = true; p.updatedAt = now(); } }); toast('Coins given back 🪙'); break;
     case 'roll-dice': rollDice(b); break;
+    case 'reroll-dice': rerollDice(); break;
+    case 'open-chest': openChest(); break;
+    case 'reroll-chest': rerollChest(b.dataset.chest); break;
+    case 'close-chest': chestDialog().close(); break;
+    case 'set-look': update(x => { x.settings[b.dataset.kind] = b.dataset.id; x.settings.updatedAt = now(); }); if (b.dataset.kind === 'confetti') celebrate(b.getBoundingClientRect(), 0, true); break;
     case 'edit-routine': openRoutineDialog(liveRoutines(st).find(r => r.id === b.dataset.routine)); break;
     case 'edit-away': openAwayDialog((st.away || []).find(a => a.id === b.dataset.away)); break;
     case 'remove-reason': removeReason(b.dataset.reason); break;
