@@ -10,6 +10,7 @@ Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you le
 - **Parts of the day & routines:** Morning / Afternoon / Evening sections, and routines that group separate tasks with a small bonus
 - **Getting started:** "Just 2 minutes" start, focus timers (5–45 min) with minutes on Progress, and a "What now?" picker that suggests a task for your energy
 - **Reward shop & dice:** spend coins (1 per XP, your XP never goes down) on rewards you choose, and roll a daily dice for one double-XP task
+- **Weekly recap:** a calm summary of your week on Sunday evening and Monday, also on Progress
 - **Goals:** count goals, streak goals and completion % goals, with 5× bonus XP when you reach them
 - **Achievements:** 51 in six groups, including gentle/comeback ones and secret ones
 - **Reminders:** push notifications per task and a daily check-in (Supabase Edge Function + cron)

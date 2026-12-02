@@ -490,3 +490,11 @@ body.has-timer main { padding-bottom: 170px; }
 .rolling { animation: roll .7s ease-in-out; }
 @keyframes roll { 0% { transform: rotate(0) } 50% { transform: rotate(200deg) scale(1.1) } 100% { transform: rotate(360deg) } }
 @media (prefers-reduced-motion: reduce) { .rolling { animation: none; } }
+
+/* ---------- v14: weekly recap ---------- */
+.recap-links { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.recap-banner { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.recap-banner > span:last-child { display: flex; gap: 6px; }
+.recap-list { margin: 0 0 10px; padding-left: 0; list-style: none; display: grid; gap: 6px; }
+.recap-list li { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+.recap-close { font-weight: 600; margin-bottom: 0; }

@@ -3,13 +3,13 @@ import {
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
-  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor,
-} from './logic.js?v=13';
+  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions,
+} from './logic.js?v=14';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=13';
+} from './store.js?v=14';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -277,6 +277,7 @@ const VIEWS = {
       ${holiday ? `<div class="banner away-banner">🏖️ Holiday until ${fmtDate(holiday.to)}${holiday.note ? ` (${esc(holiday.note)})` : ''}. Nothing counts against you. Enjoy!</div>` : ''}
       ${low && !holiday ? `<div class="banner">🌙 Low-energy day: only Easy tasks and 🪶 easier versions today. The rest is paused and won't count against you.</div>` : ''}
 
+      ${recapPrompt(s)}
       ${goals.length ? `<section class="card" data-action="go" data-view="goals" style="cursor:pointer">
         <h3>🎯 Goals</h3>
         <div class="mini-goals">${goals.map(({ g, p }) => `<div class="mini-goal">
@@ -425,6 +426,10 @@ const VIEWS = {
   // ---------------------------------------------------------------- Progress
   progress(s, stats, lv) {
     return `
+      <div class="recap-links">
+        <button class="btn small" data-action="recap" data-week="${weekStart(today())}">📅 This week so far</button>
+        <button class="btn small ghost" data-action="recap" data-week="${addDays(weekStart(today()), -7)}">Last week's recap</button>
+      </div>
       <div class="tiles">
         <div class="tile"><b>${lv.level}</b><span>Level</span></div>
         <div class="tile"><b>${stats.totalXP.toLocaleString()}</b><span>Total XP</span></div>
@@ -528,6 +533,10 @@ const VIEWS = {
         <div class="setting">
           <div class="small">Check-in time</div>
           <input type="time" id="dailyTime" value="${esc(r.dailyTime || '09:00')}">
+        </div>
+        <div class="setting">
+          <div><div>Weekly recap</div><div class="small">A note on Sunday at 19:00 when your weekly recap is ready</div></div>
+          <label class="switch"><input type="checkbox" id="weeklyToggle" ${r.weekly !== false ? 'checked' : ''}><span></span></label>
         </div>
         <p class="small" style="margin-bottom:0">Per-task reminders: open a task and set a 🔔 reminder time.</p>
       </section>
@@ -1601,6 +1610,94 @@ function syncDiceBonus() {
 }
 
 // ======================================================================
+// Weekly recap
+// ======================================================================
+// Which week's recap to offer on Today: from Sunday 17:00 the current week, on Monday the week before
+function recapWeek() {
+  const t = today(), day = parseDate(t).getDay();
+  if (day === 0 && new Date().getHours() >= 17) return weekStart(t);
+  if (day === 1) return addDays(weekStart(t), -7);
+  return null;
+}
+function recapPrompt(s) {
+  const ws = recapWeek();
+  if (!ws || s.flags?.['recap-' + ws]) return '';
+  if (!liveCompletions(s).some(c => c.doneOn >= ws && c.doneOn <= addDays(ws, 6))) return '';
+  return `<div class="banner recap-banner"><span>📅 Your weekly recap is ready</span>
+    <span><button class="btn small primary" data-action="recap" data-week="${ws}">View</button>
+    <button class="btn small ghost" data-action="recap-dismiss" data-week="${ws}" aria-label="Hide">×</button></span></div>`;
+}
+
+function weekNumbers(s, ws) {
+  const to = addDays(ws, 6);
+  const inWeek = d => d >= ws && d <= to;
+  const live = liveCompletions(s).filter(c => inWeek(c.doneOn || c.date));
+  const did = live.filter(c => c.kind === 'done' || c.kind === 'partial');
+  const perDay = {};
+  for (const c of live) if (c.xp) perDay[c.doneOn] = (perDay[c.doneOn] || 0) + c.xp;
+  const best = Object.entries(perDay).sort((a, b) => b[1] - a[1])[0];
+  const perTask = {};
+  for (const c of did) perTask[c.taskTitle] = (perTask[c.taskTitle] || 0) + 1;
+  const top = Object.entries(perTask).sort((a, b) => b[1] - a[1])[0];
+  return {
+    xp: Object.values(perDay).reduce((a, b) => a + b, 0),
+    tasks: did.length,
+    days: new Set(did.map(c => c.doneOn)).size,
+    best, top,
+    easier: did.filter(c => c.version === 'easy').length,
+    harder: did.filter(c => c.version === 'hard').length,
+    partials: did.filter(c => c.kind === 'partial').length,
+    honest: live.filter(c => c.kind === 'skipped').length,
+    routines: live.filter(c => c.kind === 'bonus' && c.source === 'routine').length,
+    dice: live.filter(c => c.kind === 'bonus' && c.source === 'dice').length,
+    focus: (s.sessions || []).filter(x => !x.deleted && inWeek(x.date)).reduce((a, x) => a + (x.minutes || 0), 0),
+    rewards: (s.purchases || []).filter(p => !p.deleted && inWeek(p.at.slice(0, 10))).length,
+  };
+}
+
+function openRecap(ws) {
+  const s = getState();
+  const w = weekNumbers(s, ws), prev = weekNumbers(s, addDays(ws, -7));
+  const isNow = ws === weekStart(today());
+  const range = `${fmtDate(ws)} – ${fmtDate(addDays(ws, 6))}`;
+  const lines = [];
+  if (w.best) lines.push(`⭐ Best day: <b>${fmtDate(w.best[0], true)}</b> with ${w.best[1]} XP`);
+  if (w.top && w.top[1] > 1) lines.push(`🔁 Most done: <b>${esc(w.top[0])}</b> (${w.top[1]}×)`);
+  if (w.routines) lines.push(`🔁 Finished a whole routine ${w.routines}×`);
+  if (w.harder) lines.push(`💪 Did the harder version ${w.harder}×`);
+  if (w.easier) lines.push(`🪶 Did the easier version ${w.easier}×: still counts!`);
+  if (w.partials) lines.push(`◐ Did part of a task ${w.partials}×`);
+  if (w.focus) lines.push(`⏱️ ${w.focus} minutes of focus time`);
+  if (w.honest) lines.push(`🤝 ${w.honest} honest ${w.honest === 1 ? 'skip' : 'skips'}`);
+  if (w.dice) lines.push(`🎲 Finished your lucky task ${w.dice}×`);
+  if (w.rewards) lines.push(`🎁 Treated yourself ${w.rewards}×`);
+  let compare = '';
+  if (!isNow && prev.xp) {
+    if (w.xp > prev.xp) compare = `📈 ${w.xp - prev.xp} XP more than the week before. Nice!`;
+    else if (w.xp < prev.xp) compare = `🌙 A quieter week than the one before, and that's okay. Rest is part of it.`;
+    else compare = '⚖️ Just as much as the week before. Steady!';
+  }
+  const close = !w.tasks ? 'This week was quiet. That happens. Next week is a fresh start 🌱'
+    : w.days >= 5 ? 'You kept showing up. That is what really counts 💜'
+    : 'Every week counts, even imperfect ones 💜';
+  $('#recapBody').innerHTML = `<h2 id="recapTitle">📅 ${isNow ? 'This week so far' : 'Your week'}</h2>
+    <div class="small">${range}</div>
+    <div class="tiles" style="margin:14px 0">
+      <div class="tile"><b>${w.xp}</b><span>XP</span></div>
+      <div class="tile"><b>${w.tasks}</b><span>Tasks done</span></div>
+      <div class="tile"><b>${w.days}/7</b><span>Active days</span></div>
+    </div>
+    ${lines.length ? `<ul class="recap-list">${lines.map(l => `<li>${l}</li>`).join('')}</ul>` : ''}
+    ${compare ? `<p>${compare}</p>` : ''}
+    <p class="recap-close">${close}</p>`;
+  const d = $('#recapDialog');
+  d.showModal();
+  if (ws === recapWeek()) update(x => { x.flags = x.flags || {}; if (!x.flags['recap-' + ws]) x.flags['recap-' + ws] = now(); });
+}
+$('#recapClose').addEventListener('click', () => $('#recapDialog').close());
+$('#recapDialog').addEventListener('click', e => { if (e.target.id === 'recapDialog') e.target.close(); });
+
+// ======================================================================
 // Routine dialog
 // ======================================================================
 const rDialog = $('#routineDialog');
@@ -1702,6 +1799,8 @@ document.addEventListener('click', e => {
     case 'new-away': openAwayDialog(); break;
     case 'new-routine': openRoutineDialog(); break;
     case 'what-now': openPicker(); break;
+    case 'recap': openRecap(b.dataset.week); break;
+    case 'recap-dismiss': update(x => { x.flags = x.flags || {}; x.flags['recap-' + b.dataset.week] = now(); }); break;
     case 'new-reward': openRewardDialog(); break;
     case 'edit-reward': openRewardDialog((st.rewards || []).find(r => r.id === b.dataset.reward)); break;
     case 'add-reward-idea': update(x => { x.rewards = x.rewards || []; x.rewards.push({ id: uid(), icon: b.dataset.icon, title: b.dataset.title, cost: +b.dataset.cost, updatedAt: now() }); }); break;
@@ -1740,10 +1839,11 @@ document.addEventListener('change', e => {
     const on = e.target.checked;
     update(s => { s.settings.celebrate = on; s.settings.updatedAt = now(); });
   }
-  if (id === 'dailyToggle' || id === 'dailyTime') {
+  if (id === 'dailyToggle' || id === 'dailyTime' || id === 'weeklyToggle') {
     const daily = $('#dailyToggle').checked;
     const dailyTime = $('#dailyTime').value || '09:00';
-    update(s => { s.settings.reminders = { ...(s.settings.reminders || {}), daily, dailyTime }; s.settings.updatedAt = now(); });
+    const weekly = $('#weeklyToggle').checked;
+    update(s => { s.settings.reminders = { ...(s.settings.reminders || {}), daily, dailyTime, weekly }; s.settings.updatedAt = now(); });
   }
   if (id === 'importFile' && e.target.files[0]) {
     e.target.files[0].text().then(txt => {
