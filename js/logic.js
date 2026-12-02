@@ -179,7 +179,9 @@ export function compFor(ix, t, d) {
 }
 export const awayFor = (ix, t, d) =>
   ix.away.find(a => d >= a.from && d <= a.to && (a.all || (a.taskIds || []).includes(t.id)));
-const restFor = (ix, t, d) => ix.low.has(d) && t.difficulty !== 'easy';
+// On a low-energy day a task stays on when it is Easy, or has an Easy easier version
+export const lowEnergyVersion = t => t.difficulty !== 'easy' && !!t.easier?.text && t.easier.difficulty === 'easy';
+const restFor = (ix, t, d) => ix.low.has(d) && t.difficulty !== 'easy' && !lowEnergyVersion(t);
 
 export function occStatus(ix, t, d, td) {
   const c = compFor(ix, t, d);

@@ -2,13 +2,13 @@ import {
   DIFFICULTY, WEEKDAYS, ACHIEVEMENTS, ACHIEVEMENT_GROUPS, GOAL_TYPES, today, addDays, daysBetween,
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
-  buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway,
-} from './logic.js?v=9';
+  buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
+} from './logic.js?v=10';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=9';
+} from './store.js?v=10';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -82,12 +82,12 @@ function statusText(s, it) {
 }
 
 // Extra buttons for the easier / harder version, or to upgrade a done one
-function versionButtons(it) {
+function versionButtons(it, mainKey = 'normal') {
   const { task, date, comp, status } = it;
   const vs = taskVersions(task);
   if (vs.length < 2) return '';
   let list = [];
-  if (!comp) list = vs.filter(v => v.key !== 'normal').map(v =>
+  if (!comp) list = vs.filter(v => v.key !== mainKey).map(v =>
     `<button class="vbtn ${v.key}" data-action="complete" data-version="${v.key}" data-task="${task.id}" data-date="${date}">
       ${VERSIONS[v.key].icon} ${esc(v.text)} <b>+${v.xp}</b></button>`);
   else if (status === 'done') {
@@ -101,19 +101,22 @@ function versionButtons(it) {
 
 function itemRow(s, it) {
   const { task, date, comp, status, movedFrom } = it;
-  const shownDiff = (status === 'done' && comp?.difficulty) || task.difficulty;
+  // Low-energy day: the circle does the easier version
+  const lowEasy = !comp && isLowEnergy(s, date) && lowEnergyVersion(task);
+  const mainKey = lowEasy ? 'easy' : 'normal';
+  const shownDiff = (status === 'done' && comp?.difficulty) || (lowEasy ? task.easier.difficulty : task.difficulty);
   const d = DIFFICULTY[shownDiff] || DIFFICULTY[task.difficulty];
-  const st = statusText(s, it);
+  const st = lowEasy ? `🌙 Low-energy day: 🪶 ${esc(task.easier.text)}` : statusText(s, it);
   const when = movedFrom ? `Moved from ${fmtDate(movedFrom)}` : esc(scheduleLabel(task));
   const canMore = !comp;
   return `<div class="item ${STATUS_CLASS[status] || ''}">
     <button class="check" data-action="${comp ? 'undo' : 'complete'}" data-task="${task.id}" data-date="${date}"
-      ${comp ? `data-comp="${comp.id}"` : ''} aria-label="${comp ? 'Undo' : 'Mark as done'}">${STATUS_ICON[status] || '✓'}</button>
+      ${lowEasy ? 'data-version="easy"' : ''} ${comp ? `data-comp="${comp.id}"` : ''} aria-label="${comp ? 'Undo' : 'Mark as done'}">${STATUS_ICON[status] || '✓'}</button>
     <div class="body">
       <div class="title">${esc(task.title)}</div>
       <div class="meta"><span class="tag ${shownDiff}">${d.label}</span> ${when}${bell(task)}</div>
       ${st ? `<div class="status-line">${st}</div>` : ''}
-      ${versionButtons(it)}
+      ${versionButtons(it, mainKey)}
     </div>
     <div class="xp">${comp ? (comp.xp ? `+${comp.xp} XP` : '') : `+${d.xp} XP`}</div>
     ${canMore ? `<button class="more" data-action="more" data-task="${task.id}" data-date="${date}" aria-label="More options: part done, move, couldn't do it">⋯</button>` : ''}
@@ -187,7 +190,7 @@ const VIEWS = {
       </section>
 
       ${holiday ? `<div class="banner away-banner">🏖️ Holiday until ${fmtDate(holiday.to)}${holiday.note ? ` (${esc(holiday.note)})` : ''}. Nothing counts against you. Enjoy!</div>` : ''}
-      ${low && !holiday ? `<div class="banner">🌙 Low-energy day: only Easy tasks today. The rest is paused and won't count against you.</div>` : ''}
+      ${low && !holiday ? `<div class="banner">🌙 Low-energy day: only Easy tasks and 🪶 easier versions today. The rest is paused and won't count against you.</div>` : ''}
 
       ${goals.length ? `<section class="card" data-action="go" data-view="goals" style="cursor:pointer">
         <h3>🎯 Goals</h3>
@@ -719,7 +722,7 @@ function toggleLowEnergy() {
     if (x) { x.on = on; x.updatedAt = now(); }
     else s.lowEnergy.push({ id, date: t, on, updatedAt: now() });
   });
-  toast(on ? '🌙 Low-energy day. Only Easy tasks today, be kind to yourself.' : '🔋 Low-energy day turned off');
+  toast(on ? '🌙 Low-energy day. Only Easy tasks and easier versions today, be kind to yourself.' : '🔋 Low-energy day turned off');
 }
 
 // ---------- options sheet (⋯) ----------

@@ -112,7 +112,9 @@ async function processUser(userId: string, data: any) {
   const pausedOn = (t: Task, d: string) =>
     // deno-lint-ignore no-explicit-any
     away.some((a: any) => d >= a.from && d <= a.to && (a.all || (a.taskIds || []).includes(t.id))) ||
-    (lowDays.has(d) && t.difficulty !== 'easy');
+    (lowDays.has(d) && t.difficulty !== 'easy' && !(t.easier?.text && t.easier.difficulty === 'easy'));
+  // On a low-energy day the reminder is for the easier version
+  const lowEasy = (t: Task) => lowDays.has(date) && t.difficulty !== 'easy' && t.easier?.text && t.easier.difficulty === 'easy';
   const paused = (t: Task) => pausedOn(t, date);
   const due = (hhmm?: string) => {
     const m = toMinutes(hhmm);
@@ -126,7 +128,7 @@ async function processUser(userId: string, data: any) {
     if (!(await claim(userId, `task:${t.id}:${date}`))) continue;
     sent += (await sendToUser(userId, {
       title: `⏰ ${t.title}`,
-      body: `+${XP[t.difficulty] || 10} XP is waiting for you`,
+      body: lowEasy(t) ? `🪶 ${t.easier.text}: +${XP.easy} XP is waiting for you` : `+${XP[t.difficulty] || 10} XP is waiting for you`,
       tag: `task-${t.id}`,
     })).sent;
   }
