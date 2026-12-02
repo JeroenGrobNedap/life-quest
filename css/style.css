@@ -498,3 +498,8 @@ body.has-timer main { padding-bottom: 170px; }
 .recap-list { margin: 0 0 10px; padding-left: 0; list-style: none; display: grid; gap: 6px; }
 .recap-list li { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
 .recap-close { font-weight: 600; margin-bottom: 0; }
+
+/* ---------- v15: reminder sheet / snooze ---------- */
+.remind-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 14px 0; }
+.snooze-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+@media (max-width: 420px) { .snooze-row { grid-template-columns: repeat(2, 1fr); } .remind-actions { grid-template-columns: 1fr; } }

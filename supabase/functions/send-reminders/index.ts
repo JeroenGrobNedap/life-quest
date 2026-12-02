@@ -130,6 +130,24 @@ async function processUser(userId: string, data: any) {
       title: `⏰ ${t.title}`,
       body: lowEasy(t) ? `🪶 ${t.easier.text}: +${XP.easy} XP is waiting for you` : `+${XP[t.difficulty] || 10} XP is waiting for you`,
       tag: `task-${t.id}`,
+      url: `${SITE}?remind=${encodeURIComponent(t.id)}&date=${date}`,
+    })).sent;
+  }
+
+  // Snoozed reminders ("remind me again in 30 min")
+  const nowMs = Date.now();
+  // deno-lint-ignore no-explicit-any
+  for (const sn of (data?.snoozes || []).filter((x: any) => !x.deleted && x.until)) {
+    const until = Date.parse(sn.until);
+    if (!(until <= nowMs && nowMs - until < WINDOW_MINUTES * 60000)) continue;
+    const t = tasks.find(x => x.id === sn.taskId);
+    if (!t || handled(t, sn.date)) continue;
+    if (!(await claim(userId, `snooze:${sn.id}`))) continue;
+    sent += (await sendToUser(userId, {
+      title: `⏰ ${t.title}`,
+      body: `Snoozed reminder. +${XP[t.difficulty] || 10} XP is still waiting`,
+      tag: `task-${t.id}`,
+      url: `${SITE}?remind=${encodeURIComponent(t.id)}&date=${sn.date}`,
     })).sent;
   }
 
@@ -152,6 +170,20 @@ async function processUser(userId: string, data: any) {
         title: '☀️ Your Life Quest for today',
         body: `${parts.join(' · ')}. One small step is enough.`,
         tag: 'daily',
+      })).sent;
+    }
+  }
+
+  // Weekly recap: Sunday 19:00, if anything was done this week
+  if (r.weekly !== false && parseDate(date).getDay() === 0 && due('19:00')) {
+    const ws = addDays(date, -6);
+    const active = comps.some(c => (c.doneOn || c.date) >= ws && (c.doneOn || c.date) <= date && c.kind !== 'moved');
+    if (active && await claim(userId, `weekly:${date}`)) {
+      sent += (await sendToUser(userId, {
+        title: '📅 Your weekly recap is ready',
+        body: 'Take a look at what you did this week. Every week counts 💜',
+        tag: 'weekly',
+        url: `${SITE}?recap=${ws}`,
       })).sent;
     }
   }

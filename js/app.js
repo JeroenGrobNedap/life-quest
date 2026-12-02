@@ -4,12 +4,12 @@ import {
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
   liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions,
-} from './logic.js?v=14';
+} from './logic.js?v=15';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=14';
+} from './store.js?v=15';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -705,10 +705,12 @@ function honestyCard(s, stats) {
       <div class="tile"><b>${stats.moves}</b><span>Moved</span></div>
       <div class="tile"><b>${stats.awayDays}</b><span>Days away</span></div>
       <div class="tile"><b>${stats.lowEnergyDays}</b><span>Low-energy days</span></div>
+      <div class="tile"><b>${stats.snoozes}</b><span>Snoozes</span></div>
     </div>
     ${reasons.length ? `<div class="section" style="margin-top:4px"><span>Why tasks were skipped</span></div>${hbars(reasons)}
       <div class="section"><span>Most skipped tasks</span></div>${hbars(tasks)}`
       : '<p class="small" style="margin:0">No skips yet. When you tap ⋯ → "Couldn\'t do it", it shows up here.</p>'}
+    ${stats.snoozes ? `<div class="section"><span>Most snoozed tasks</span></div>${hbars(Object.entries(stats.snoozesByTask).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, n]) => [esc(t), n]))}` : ''}
   </section>`;
 }
 
@@ -1610,6 +1612,57 @@ function syncDiceBonus() {
 }
 
 // ======================================================================
+// Reminder sheet (opened from a notification): done, start or snooze
+// ======================================================================
+const remindDialog = $('#remindDialog');
+let remindCtx = null;
+
+function handleOpenUrl(url) {
+  let u;
+  try { u = new URL(url, location.href); } catch { return; }
+  const taskId = u.searchParams.get('remind');
+  if (u.searchParams.get('recap')) { openRecap(u.searchParams.get('recap')); return; }
+  if (!taskId) return;
+  const s = getState();
+  const task = s.tasks.find(t => t.id === taskId && !t.deleted);
+  const date = u.searchParams.get('date') || today();
+  if (!task) return;
+  remindCtx = { task, date };
+  const comp = compFor(buildIndex(s), task, date);
+  $('#remindTitle').textContent = task.title;
+  $('#remindSub').textContent = comp ? 'Already handled for today ✓' : `${scheduleLabel(task)} · +${DIFFICULTY[task.difficulty].xp} XP`;
+  remindDialog.querySelectorAll('[data-remind=done],[data-remind=start],[data-snooze]').forEach(b => { b.disabled = !!comp; });
+  if (!remindDialog.open) remindDialog.showModal();
+}
+
+remindDialog.addEventListener('click', e => {
+  if (e.target === remindDialog) { remindDialog.close(); return; }
+  const b = e.target.closest('button');
+  if (!b || !remindCtx) return;
+  const { task, date } = remindCtx;
+  if (b.dataset.snooze) {
+    const min = +b.dataset.snooze;
+    update(s => {
+      s.snoozes = s.snoozes || [];
+      s.snoozes.push({ id: uid(), taskId: task.id, taskTitle: task.title, date, minutes: min,
+        until: new Date(Date.now() + min * 60000).toISOString(), at: now(), updatedAt: now() });
+    });
+    syncNow(); // so the reminder server knows right away
+    remindDialog.close();
+    toast(`😴 I'll remind you about <b>${esc(task.title)}</b> in ${min >= 60 ? `${min / 60} ${min === 60 ? 'hour' : 'hours'}` : `${min} minutes`}`);
+    return;
+  }
+  switch (b.dataset.remind) {
+    case 'done': remindDialog.close(); complete(task, date, date < today(), b); break;
+    case 'start': remindDialog.close(); startTimer(task, date, date < today(), '2min', 2); break;
+    case 'more': remindDialog.close(); openSheet(task, date, date < today()); break;
+    case 'close': remindDialog.close(); break;
+  }
+});
+
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.type === 'open-url') handleOpenUrl(e.data.url); });
+
+// ======================================================================
 // Weekly recap
 // ======================================================================
 // Which week's recap to offer on Today: from Sunday 17:00 the current week, on Monday the week before
@@ -1932,6 +1985,12 @@ setInterval(() => { if (today() !== lastDay) { lastDay = today(); render(); chec
 
 registerServiceWorker();
 renderTimer();
+// Opened from a notification? Show the matching sheet, then tidy the address bar
+if (/[?&](remind|recap)=/.test(location.search)) {
+  const url = location.href;
+  history.replaceState(null, '', location.pathname);
+  setTimeout(() => handleOpenUrl(url), 300);
+}
 if (timer && !timer.ended && Date.now() >= timer.end) timerEnd();
 render();
 checkProgress();

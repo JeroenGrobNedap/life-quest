@@ -13,7 +13,7 @@ Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you le
 - **Weekly recap:** a calm summary of your week on Sunday evening and Monday, also on Progress
 - **Goals:** count goals, streak goals and completion % goals, with 5× bonus XP when you reach them
 - **Achievements:** 51 in six groups, including gentle/comeback ones and secret ones
-- **Reminders:** push notifications per task and a daily check-in (Supabase Edge Function + cron)
+- **Reminders:** push notifications per task, a daily check-in and a weekly recap note. Tap a reminder to mark it done, start it, or snooze it (snoozes are tracked) (Supabase Edge Function + cron)
 - **Sync:** optional Supabase login so every device shares the same data
 - **Dark mode,** works on phone and desktop, with no build step
 

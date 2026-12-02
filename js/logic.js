@@ -476,6 +476,8 @@ export function computeStats(s, ix = buildIndex(s)) {
     comebacks,
     letGo: skips.filter(c => c.fromBacklog).length,
     honestSkips: skips.length,
+    snoozes: (s.snoozes || []).filter(x => !x.deleted).length,
+    snoozesByTask: (s.snoozes || []).filter(x => !x.deleted).reduce((m, x) => { m[x.taskTitle] = (m[x.taskTitle] || 0) + 1; return m; }, {}),
     coinsSpent: (s.purchases || []).filter(p => !p.deleted).reduce((a, p) => a + (p.cost || 0), 0),
     purchases: (s.purchases || []).filter(p => !p.deleted).length,
     diceWins: live.filter(c => c.kind === 'bonus' && c.source === 'dice').length,

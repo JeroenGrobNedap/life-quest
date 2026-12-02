@@ -18,8 +18,9 @@ self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const url = e.notification.data?.url || './';
     const open = wins.find(w => w.url.includes('/life-quest/'));
-    if (open) return open.focus();
-    return self.clients.openWindow(e.notification.data?.url || './');
+    if (open) { open.postMessage({ type: 'open-url', url }); return open.focus(); }
+    return self.clients.openWindow(url);
   })());
 });

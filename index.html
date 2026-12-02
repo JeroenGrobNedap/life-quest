@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=14">
+  <link rel="stylesheet" href="css/style.css?v=15">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -210,6 +210,26 @@
 
   <div id="timerBar" hidden></div>
 
+  <dialog id="remindDialog" aria-labelledby="remindTitle">
+    <div class="sheet">
+      <div class="small">⏰ Reminder</div>
+      <h2 id="remindTitle"></h2>
+      <div class="small" id="remindSub"></div>
+      <div class="remind-actions">
+        <button type="button" class="btn primary" data-remind="done">✓ Done now</button>
+        <button type="button" class="btn" data-remind="start">⏱️ Start with 2 minutes</button>
+      </div>
+      <div class="sheet-label" style="color:var(--moved)">😴 Remind me again in</div>
+      <div class="snooze-row">
+        <button type="button" class="btn" data-snooze="15">15 min</button>
+        <button type="button" class="btn" data-snooze="30">30 min</button>
+        <button type="button" class="btn" data-snooze="60">1 hour</button>
+        <button type="button" class="btn" data-snooze="120">2 hours</button>
+      </div>
+      <div class="dialog-actions"><button type="button" class="btn ghost" data-remind="more">More options…</button><span class="spacer"></span><button type="button" class="btn ghost" data-remind="close">Close</button></div>
+    </div>
+  </dialog>
+
   <dialog id="recapDialog" aria-labelledby="recapTitle">
     <div class="sheet">
       <div id="recapBody"></div>
@@ -289,6 +309,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=14"></script>
+  <script type="module" src="js/app.js?v=15"></script>
 </body>
 </html>
