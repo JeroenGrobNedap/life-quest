@@ -11,6 +11,7 @@ export const DIFFICULTY = {
   medium:     { label: 'Medium',     xp: 25,  color: '#facc15' },
   hard:       { label: 'Hard',       xp: 50,  color: '#fb923c' },
   impossible: { label: 'Impossible', xp: 100, color: '#f87171' },
+  legendary:  { label: 'Legendary',  xp: 500, color: '#e879f9' },
 };
 export const HONEST_XP = 5;
 // Optional easier / harder versions of a task. The task's own name and difficulty
@@ -385,6 +386,40 @@ export function grandProgress(s, g) {
   return { xp, pct: Math.min(1, xp / (g.target || 1)), reached: xp >= (g.target || 1) };
 }
 
+// ---------- exercise ----------
+export const EX_TYPES = [
+  { id: 'walk', icon: '🚶', label: 'Walk' }, { id: 'run', icon: '🏃', label: 'Run' },
+  { id: 'gym', icon: '🏋️', label: 'Gym' }, { id: 'cycle', icon: '🚴', label: 'Cycling' },
+  { id: 'swim', icon: '🏊', label: 'Swim' }, { id: 'yoga', icon: '🧘', label: 'Yoga / stretching' },
+  { id: 'sport', icon: '⚽', label: 'Sport' }, { id: 'home', icon: '🏠', label: 'Home workout' },
+];
+export const liveWorkouts = s => (s.workouts || []).filter(w => !w.deleted);
+// XP for a workout that wasn't a planned task, by length
+export const workoutXP = min => min >= 60 ? 100 : min >= 30 ? 50 : min >= 15 ? 25 : 10;
+
+export function exerciseStats(s) {
+  const list = liveWorkouts(s);
+  const t = today(), ws = weekStart(t);
+  const weeks = Array.from({ length: 12 }, (_, i) => addDays(ws, (i - 11) * 7));
+  const perWeek = weeks.map(w => list.filter(x => x.date >= w && x.date <= addDays(w, 6)).reduce((a, x) => a + (x.minutes || 0), 0));
+  const thisWeek = list.filter(x => x.date >= ws && x.date <= t);
+  // Weeks in a row with at least one workout (this week counts once it has one)
+  let streak = 0;
+  for (let w = thisWeek.length ? ws : addDays(ws, -7); ; w = addDays(w, -7)) {
+    if (list.some(x => x.date >= w && x.date <= addDays(w, 6))) streak++; else break;
+  }
+  const byType = {};
+  for (const x of list) { const k = `${x.icon || '✨'} ${x.label || 'Workout'}`; byType[k] = (byType[k] || 0) + (x.minutes || 0); }
+  return {
+    workouts: list.length,
+    exMinutes: list.reduce((a, x) => a + (x.minutes || 0), 0),
+    exWeekMinutes: thisWeek.reduce((a, x) => a + (x.minutes || 0), 0),
+    exWeekCount: thisWeek.length,
+    exWeekStreak: streak,
+    exPerWeek: perWeek, exWeeks: weeks, exByType: byType,
+  };
+}
+
 // ---------- focus timer ----------
 function focusStats(s) {
   const list = (s.sessions || []).filter(x => !x.deleted);
@@ -404,7 +439,7 @@ export function computeStats(s, ix = buildIndex(s)) {
   const live = liveCompletions(s);
   const did = live.filter(c => c.kind === 'done' || c.kind === 'partial');
   const skips = live.filter(c => c.kind === 'skipped');
-  const dailyXP = {}, dailyCount = {}, dailySkips = {}, byDiff = { easy: 0, medium: 0, hard: 0, impossible: 0 };
+  const dailyXP = {}, dailyCount = {}, dailySkips = {}, byDiff = { easy: 0, medium: 0, hard: 0, impossible: 0, legendary: 0 };
   const perTask = {}, impPerDay = {};
   let totalXP = 0, early = 0, owl = 0, midnight = 0;
   const addXP = (day, xp) => { totalXP += xp; dailyXP[day] = (dailyXP[day] || 0) + xp; };
@@ -490,6 +525,7 @@ export function computeStats(s, ix = buildIndex(s)) {
     comebacks,
     letGo: skips.filter(c => c.fromBacklog).length,
     honestSkips: skips.length,
+    ...exerciseStats(s),
     snoozes: (s.snoozes || []).filter(x => !x.deleted).length,
     snoozesByTask: (s.snoozes || []).filter(x => !x.deleted).reduce((m, x) => { m[x.taskTitle] = (m[x.taskTitle] || 0) + 1; return m; }, {}),
     coinBonus: (s.grand || []).filter(g => !g.deleted && g.claimedAt).reduce((a, g) => a + grandBonus(g), 0),
@@ -529,6 +565,7 @@ export const ACHIEVEMENT_GROUPS = [
   { id: 'consistency', name: 'Consistency' },
   { id: 'gentle',      name: 'Gentle wins 💜' },
   { id: 'habits',      name: 'Habits & timing' },
+  { id: 'exercise',    name: 'Exercise 🏋️' },
   { id: 'goals',       name: 'Goals' },
   { id: 'secret',      name: 'Secret 🤫' },
 ];
@@ -570,6 +607,12 @@ export const ACHIEVEMENTS = [
   A('habits', 'routine30',     '⚙️', 'Well-Oiled Machine',    'Finish a whole routine 30 times',          30,    s => s.routinesDone),
   A('habits', 'start5',        '⏱️', 'Just Start',            'Use the 2-minute start 5 times',           5,     s => s.quickStarts),
   A('habits', 'focus300',      '🧘', 'Deep Focus',            'Spend 5 hours in focus timers',            300,   s => s.focusMinutes),
+  A('exercise', 'work1',       '👟', 'Get Moving',            'Log your first workout',                   1,     s => s.workouts),
+  A('exercise', 'work25',      '🏅', 'Regular Mover',         'Log 25 workouts',                          25,    s => s.workouts),
+  A('exercise', 'work100',     '🏆', 'Athlete',               'Log 100 workouts',                         100,   s => s.workouts),
+  A('exercise', 'exmin600',    '⏱️', 'Ten Hours Strong',      'Exercise for 10 hours in total',           600,   s => s.exMinutes),
+  A('exercise', 'exweeks4',    '📆', 'Four Weeks Moving',     'Work out at least once a week, 4 weeks in a row', 4, s => s.exWeekStreak),
+  A('exercise', 'legend1',     '🟣', 'Legendary',             'Complete a Legendary (500 XP) task',       1,     s => s.byDiff.legendary),
   A('habits', 'grand1',        '🌠', 'Dream Come True',       'Claim a grand reward',                     1,     s => s.grandClaimed),
   A('habits', 'shop1',         '🛍️', 'Treat Yourself',        'Buy a reward with your coins',             1,     s => s.purchases),
   A('habits', 'dice10',        '🎲', 'Lucky Roller',          'Finish your dice task 10 times',           10,    s => s.diceWins),

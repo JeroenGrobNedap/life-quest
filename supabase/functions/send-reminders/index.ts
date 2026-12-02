@@ -13,7 +13,7 @@ import webpush from 'npm:web-push@3.6.7';
 
 const SITE = 'https://jeroengrobnedap.github.io/life-quest/';
 const WINDOW_MINUTES = 30; // still send if the cron run is a bit late
-const XP: Record<string, number> = { easy: 10, medium: 25, hard: 50, impossible: 100 };
+const XP: Record<string, number> = { easy: 10, medium: 25, hard: 50, impossible: 100, legendary: 500 };
 
 const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
   auth: { persistSession: false },

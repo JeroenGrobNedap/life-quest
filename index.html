@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=16">
+  <link rel="stylesheet" href="css/style.css?v=17">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -26,6 +26,7 @@
     <button data-view="today">☀️<span>Today</span></button>
     <button data-view="tasks">📋<span>Tasks</span></button>
     <button data-view="goals">🎯<span>Goals</span></button>
+    <button data-view="exercise">🏋️<span>Exercise</span></button>
     <button data-view="progress">📈<span>Progress</span></button>
     <button data-view="achievements">🎁<span>Rewards</span></button>
     <button data-view="settings">⚙️<span>Settings</span></button>
@@ -83,6 +84,11 @@
           <button type="button" data-part="">🕊️ Whenever</button>
         </div>
         <small id="partHint" hidden></small>
+      </div>
+
+      <div class="setting field">
+        <div><div>🏋️ This is exercise</div><div class="small">When you tick it off, you can note what you did and how long. It shows on the Exercise tab.</div></div>
+        <label class="switch"><input type="checkbox" name="exercise" id="exerciseToggle"><span></span></label>
       </div>
 
       <details class="field versions-box" id="versionsBox">
@@ -237,6 +243,31 @@
     </div>
   </dialog>
 
+  <dialog id="workoutDialog" aria-labelledby="workoutTitle">
+    <form id="workoutForm" class="sheet" novalidate>
+      <h2 id="workoutTitle">🏋️ Log a workout</h2>
+      <div class="small" id="workoutSub"></div>
+      <div class="field">
+        <span>What did you do?</span>
+        <div class="ex-types" id="exTypes"></div>
+        <input name="custom" id="exCustom" maxlength="30" placeholder="Something else? Type it here" autocomplete="off">
+      </div>
+      <div class="field">
+        <span>How long? (minutes)</span>
+        <div class="ex-mins" id="exMins"></div>
+        <input type="number" name="minutes" min="1" max="600" inputmode="numeric">
+      </div>
+      <label class="field"><span>Date</span><input type="date" name="date"></label>
+      <p class="small" id="workoutXP"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger ghost" id="deleteWorkoutBtn">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="skipWorkoutBtn">Not now</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="grandDialog">
     <form id="grandForm" novalidate>
       <h2 id="grandTitle">New grand reward</h2>
@@ -331,6 +362,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=16"></script>
+  <script type="module" src="js/app.js?v=17"></script>
 </body>
 </html>

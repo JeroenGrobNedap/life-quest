@@ -3,13 +3,13 @@ import {
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
-  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions, liveGrand, grandProgress, grandBonus,
-} from './logic.js?v=16';
+  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions, liveGrand, grandProgress, grandBonus, EX_TYPES, liveWorkouts, workoutXP,
+} from './logic.js?v=17';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=16';
+} from './store.js?v=17';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -43,6 +43,7 @@ function render() {
     if (sc) sc.scrollLeft = sc.scrollWidth;
   }
   if (view === 'settings') renderPushCard();
+  if (view === 'exercise') drawExercise(stats);
 }
 
 function bar(pct) {
@@ -386,6 +387,42 @@ const VIEWS = {
         `<div class="section"><span>${name}</span><span>${l.length}</span></div>${l.map(row).join('')}`).join('')}
       ${finishedOnce.length ? `<details><summary>Finished one-time tasks (${finishedOnce.length})</summary>${finishedOnce.map(row).join('')}</details>` : ''}
       <button class="fab" data-action="new-task" aria-label="Add task">+</button>`;
+  },
+
+  // ---------------------------------------------------------------- Exercise
+  exercise(s, stats) {
+    const t = today();
+    const fmt = m => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`;
+    const list = liveWorkouts(s).sort((a, b) => (b.date + (b.at || '')).localeCompare(a.date + (a.at || '')));
+    const planned = liveTasks(s).filter(x => x.exercise);
+    const ws = weekStart(t);
+    const weekDays = Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+    const plannedRows = planned.map(x => {
+      const days = weekDays.filter(d => isScheduled(x, d));
+      const done = days.filter(d => liveWorkouts(s).some(w => w.taskId === x.id && w.date === d) || s.completions.some(c => !c.deleted && c.taskId === x.id && c.date === d && (c.kind === 'done' || c.kind === 'partial'))).length;
+      return `<button class="away-row" data-action="edit-task" data-task="${x.id}"><span>🏋️ <b>${esc(x.title)}</b><br><span class="small">${esc(scheduleLabel(x))}${days.length ? ` · this week ${done}/${days.length}` : ''}</span></span>
+        <span class="tag ${x.difficulty}">${DIFFICULTY[x.difficulty].label} · ${DIFFICULTY[x.difficulty].xp} XP</span></button>`;
+    }).join('');
+    const row = w => `<button class="workout" data-action="edit-workout" data-workout="${w.id}">
+      <span class="wicon">${esc(w.icon || '✨')}</span>
+      <span class="wbody"><b>${esc(w.label || 'Workout')}</b><br><span class="small">${fmtDate(w.date)}${w.taskTitle ? ` · ${esc(w.taskTitle)}` : ' · extra workout'}</span></span>
+      <span class="wmin">${w.minutes ? fmt(w.minutes) : '–'}</span></button>`;
+    return `
+      <div class="tiles">
+        <div class="tile"><b>${fmt(stats.exWeekMinutes)}</b><span>This week</span></div>
+        <div class="tile"><b>${stats.exWeekCount}</b><span>Workouts this week</span></div>
+        <div class="tile"><b>${stats.exWeekStreak}</b><span>Weeks in a row</span></div>
+        <div class="tile"><b>${fmt(stats.exMinutes)}</b><span>All time</span></div>
+      </div>
+      <button class="btn primary" data-action="log-workout" style="width:100%;margin:12px 0">+ Log a workout</button>
+      <section class="card"><h3>Minutes per week</h3><div class="chart-box"><canvas id="cEx"></canvas></div></section>
+      ${Object.keys(stats.exByType).length ? `<section class="card"><h3>By type</h3>${hbars(Object.entries(stats.exByType).sort((a, b) => b[1] - a[1]).map(([k, m]) => [esc(k), m]))}<p class="small" style="margin-bottom:0">Minutes, all time.</p></section>` : ''}
+      <section class="card"><h3>🏋️ Exercise tasks</h3>
+        ${plannedRows || '<p class="small" style="margin:0">Turn on <b>🏋️ This is exercise</b> in a task (e.g. Gym on Monday and Thursday). It then shows here, and ticking it off lets you note what you did.</p>'}
+      </section>
+      <section class="card"><h3>Recent workouts</h3>
+        ${list.length ? list.slice(0, 15).map(row).join('') : '<p class="small" style="margin:0">No workouts yet. Every walk counts 🚶</p>'}
+      </section>`;
   },
 
   // ---------------------------------------------------------------- Goals
@@ -815,6 +852,25 @@ function heatmap(stats) {
     </div>`;
 }
 
+function drawExercise(stats) {
+  if (!window.Chart || !$('#cEx')) return;
+  const css = getComputedStyle(document.documentElement);
+  Chart.defaults.color = css.getPropertyValue('--muted').trim();
+  Chart.defaults.borderColor = css.getPropertyValue('--border').trim();
+  charts.push(new Chart($('#cEx'), {
+    type: 'bar',
+    data: {
+      labels: stats.exWeeks.map(w => parseDate(w).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })),
+      datasets: [{ data: stats.exPerWeek, backgroundColor: css.getPropertyValue('--easy').trim(), borderRadius: 4 }],
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `Week of ${i[0].label}`, label: i => `${i.raw} minutes` } } },
+      scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
+    },
+  }));
+}
+
 function drawCharts(stats) {
   if (!window.Chart) {
     document.querySelectorAll('.chart-box').forEach(b => { b.innerHTML = '<p class="small">Charts could not load (are you offline?).</p>'; });
@@ -897,15 +953,18 @@ function record(task, date, kind, extra = {}, el) {
   if (!task) return;
   const rect = el?.getBoundingClientRect();
   const before = computeStats(getState()).level;
+  const id = uid();
   withBacklogCheck(s => {
     s.completions.push({
-      id: uid(), taskId: task.id, taskTitle: task.title, date, doneOn: today(),
+      id, taskId: task.id, taskTitle: task.title, date, doneOn: today(),
       completedAt: now(), updatedAt: now(), kind, difficulty: task.difficulty, fromBacklog: false, xp: 0, ...extra,
     });
   });
   if (kind === 'done' || kind === 'partial') celebrate(rect, extra.xp, kind === 'partial');
   const after = computeStats(getState()).level;
   if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
+  if (task.exercise && (kind === 'done' || kind === 'partial')) setTimeout(() => openWorkout({ task, compId: id, date }), 450);
+  return id;
 }
 
 function complete(task, date, fromBacklog, el, versionKey = 'normal') {
@@ -935,6 +994,8 @@ function undo(compId) {
   update(s => {
     const c = s.completions.find(x => x.id === compId);
     if (c) { c.deleted = true; c.updatedAt = now(); }
+    // A workout noted for this check-off goes too
+    for (const w of s.workouts || []) if (w.compId === compId && !w.deleted) { w.deleted = true; w.updatedAt = now(); }
   });
 }
 
@@ -1146,6 +1207,7 @@ function openTaskDialog(task) {
   fHardDiff = task?.harder?.difficulty || stepDiff(fDiff, 1);
   $('#versionsBox').open = !!(task?.easier?.text || task?.harder?.text);
   fPart = task?.dayPart || '';
+  form.elements.exercise.checked = !!task?.exercise;
   const inR = task && routineOf(getState(), task.id);
   $('#partHint').hidden = !inR;
   if (inR) $('#partHint').textContent = `This task is in the routine "${inR.title}", so it shows where that routine is.`;
@@ -1207,6 +1269,7 @@ form.addEventListener('submit', e => {
     dueDate: fType === 'once' ? (form.elements.dueDate.value || null) : null,
     reminderTime: form.elements.reminderTime.value || null,
     dayPart: fPart || null,
+    exercise: form.elements.exercise.checked,
     easier: form.elements.easierText.value.trim() ? { text: form.elements.easierText.value.trim(), difficulty: fEasyDiff } : null,
     harder: form.elements.harderText.value.trim() ? { text: form.elements.harderText.value.trim(), difficulty: fHardDiff } : null,
   };
@@ -1640,6 +1703,118 @@ wForm.addEventListener('submit', e => {
 });
 
 // ======================================================================
+// Workout sheet: after an exercise task, an extra workout, or editing one
+// ======================================================================
+const woDialog = $('#workoutDialog');
+const woForm = $('#workoutForm');
+let woCtx = null, woType = null;
+$('#exMins').innerHTML = [10, 20, 30, 45, 60, 90].map(m => `<button type="button" data-min="${m}">${m}</button>`).join('');
+
+function exTypeList() {
+  const custom = [...new Set(liveWorkouts(getState()).filter(w => w.typeId === 'custom').map(w => w.label))].slice(0, 6)
+    .map(l => ({ id: 'custom', icon: '✨', label: l }));
+  return [...EX_TYPES, ...custom];
+}
+
+// ctx: { task, compId, date } | { workout } | {}
+function openWorkout(ctx) {
+  woCtx = ctx;
+  const s = getState();
+  const w = ctx.workout;
+  const task = ctx.task || (w?.taskId && s.tasks.find(x => x.id === w.taskId));
+  woForm.reset();
+  // Defaults: last workout for this task, or a timer used today
+  const last = task && liveWorkouts(s).filter(x => x.taskId === task.id).sort((a, b) => (b.at || '').localeCompare(a.at || ''))[0];
+  const timed = task && (s.sessions || []).filter(x => !x.deleted && x.taskId === task.id && x.date === today()).reduce((a, x) => a + x.minutes, 0);
+  const src = w || last;
+  woType = src ? { id: src.typeId, icon: src.icon, label: src.label } : null;
+  woForm.elements.minutes.value = w?.minutes || timed || last?.minutes || '';
+  woForm.elements.date.value = w?.date || ctx.date || today();
+  woForm.elements.custom.value = woType?.id === 'custom' ? woType.label : '';
+  $('#workoutTitle').textContent = w ? '🏋️ Edit workout' : task ? `🏋️ ${task.title}` : '🏋️ Log a workout';
+  $('#workoutSub').textContent = w ? '' : task ? 'Nice! What did you do?' : 'A workout that wasn\'t a planned task. It gives XP by how long it was.';
+  $('#deleteWorkoutBtn').hidden = !w;
+  $('#skipWorkoutBtn').hidden = !!w;
+  $('#skipWorkoutBtn').textContent = task && !w ? 'Skip details' : 'Cancel';
+  renderWorkoutForm();
+  woDialog.showModal();
+}
+
+function renderWorkoutForm() {
+  $('#exTypes').innerHTML = exTypeList().map(t =>
+    `<button type="button" data-wtype="${t.id}" data-label="${esc(t.label)}" data-icon="${esc(t.icon)}" class="${woType && woType.label === t.label ? 'on' : ''}">${t.icon} ${esc(t.label)}</button>`).join('');
+  const m = parseInt(woForm.elements.minutes.value, 10) || 0;
+  woForm.querySelectorAll('#exMins button').forEach(b => b.classList.toggle('on', +b.dataset.min === m));
+  const extra = !woCtx.task && !(woCtx.workout?.taskId);
+  $('#workoutXP').textContent = extra ? (m ? `+${workoutXP(m)} XP for this workout (under 15 min: 10 · 15+: 25 · 30+: 50 · 60+: 100)` : 'Under 15 min: 10 XP · 15+: 25 · 30+: 50 · 60+: 100') : 'The XP comes from the task itself.';
+}
+
+woForm.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.wtype) { woType = { id: b.dataset.wtype, icon: b.dataset.icon, label: b.dataset.label }; woForm.elements.custom.value = ''; renderWorkoutForm(); }
+  else if (b.dataset.min) { woForm.elements.minutes.value = b.dataset.min; renderWorkoutForm(); }
+});
+woForm.elements.minutes.addEventListener('input', renderWorkoutForm);
+woForm.elements.custom.addEventListener('input', e => { if (e.target.value.trim()) { woType = { id: 'custom', icon: '✨', label: e.target.value.trim() }; renderWorkoutForm(); woForm.elements.custom.focus(); } });
+woDialog.addEventListener('click', e => { if (e.target === woDialog) woDialog.close(); });
+$('#skipWorkoutBtn').addEventListener('click', () => {
+  // For a ticked-off exercise task, still count it as a workout (without details)
+  const c = woCtx;
+  woDialog.close();
+  if (c?.task && c.compId) saveWorkout({ typeId: 'other', icon: '🏋️', label: c.task.title, minutes: null, date: c.date });
+});
+$('#deleteWorkoutBtn').addEventListener('click', () => {
+  const w = woCtx?.workout;
+  if (!w || !confirm('Delete this workout?')) return;
+  update(s => {
+    const x = s.workouts.find(y => y.id === w.id); if (x) { x.deleted = true; x.updatedAt = now(); }
+    const c = s.completions.find(y => y.id === 'wo-' + w.id); if (c) { c.deleted = true; c.updatedAt = now(); }
+  });
+  woDialog.close();
+});
+
+function saveWorkout(d) {
+  const c = woCtx || {};
+  const s = getState();
+  const task = c.task || (c.workout?.taskId && s.tasks.find(x => x.id === c.workout.taskId));
+  const extra = !task;
+  const id = c.workout?.id || uid();
+  const before = computeStats(s).level;
+  update(st => {
+    st.workouts = st.workouts || [];
+    const data = { ...d, taskId: task?.id || null, taskTitle: task?.title || null, compId: c.compId || c.workout?.compId || null };
+    const w = st.workouts.find(x => x.id === id);
+    if (w) Object.assign(w, data, { updatedAt: now() });
+    else st.workouts.push({ id, ...data, at: now(), updatedAt: now() });
+    // Extra workouts earn their own XP
+    if (extra) {
+      const xp = workoutXP(d.minutes || 0);
+      const comp = st.completions.find(x => x.id === 'wo-' + id);
+      const cdata = { kind: 'bonus', source: 'workout', taskTitle: `${d.icon} ${d.label}`, xp, date: d.date, doneOn: d.date, deleted: false };
+      if (comp) Object.assign(comp, cdata, { updatedAt: now() });
+      else st.completions.push({ id: 'wo-' + id, ...cdata, completedAt: now(), updatedAt: now() });
+    }
+  });
+  if (extra && !c.workout) {
+    toast(`${esc(d.icon)} Workout logged! +${workoutXP(d.minutes || 0)} XP`, true);
+    const after = computeStats(getState()).level;
+    if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
+  } else if (!c.workout) toast(`${esc(d.icon)} Workout noted 💪`);
+}
+
+woForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const custom = woForm.elements.custom.value.trim();
+  const type = custom ? { id: 'custom', icon: '✨', label: custom } : woType;
+  if (!type) { toast('Pick what you did 🙂'); return; }
+  const minutes = Math.max(0, Math.min(600, parseInt(woForm.elements.minutes.value, 10) || 0)) || null;
+  if (!woCtx.task && !woCtx.workout?.taskId && !minutes) { toast('How many minutes? 🙂'); return; }
+  saveWorkout({ typeId: type.id, icon: type.icon, label: type.label, minutes, date: woForm.elements.date.value || today() });
+  woDialog.close();
+});
+
+// ======================================================================
 // Grand reward dialog
 // ======================================================================
 const gwDialog = $('#grandDialog');
@@ -1972,6 +2147,8 @@ document.addEventListener('click', e => {
     case 'edit-reward': openRewardDialog((st.rewards || []).find(r => r.id === b.dataset.reward)); break;
     case 'add-reward-idea': update(x => { x.rewards = x.rewards || []; x.rewards.push({ id: uid(), icon: b.dataset.icon, title: b.dataset.title, cost: +b.dataset.cost, updatedAt: now() }); }); break;
     case 'new-grand': openGrandDialog(); break;
+    case 'log-workout': openWorkout({}); break;
+    case 'edit-workout': openWorkout({ workout: liveWorkouts(st).find(w => w.id === b.dataset.workout) }); break;
     case 'edit-grand': openGrandDialog(liveGrand(st).find(g => g.id === b.dataset.grand)); break;
     case 'claim-grand': claimGrand(b.dataset.grand, b); break;
     case 'buy-reward': buyReward(b.dataset.reward, b); break;

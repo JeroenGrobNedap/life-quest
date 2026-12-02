@@ -1,13 +1,13 @@
 // State storage: always saved on this device (localStorage), and synced to
 // Supabase when configured + signed in. Merging is per-item (newest wins),
 // so using two devices at the same time doesn't lose anything.
-import { CONFIG } from './config.js?v=16';
+import { CONFIG } from './config.js?v=17';
 
 const KEY = 'lifequest:v1';
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
 // Every list of items with an id (merged per item between devices)
-const LISTS = ['tasks', 'completions', 'goals', 'goalLogs', 'away', 'lowEnergy', 'routines', 'rewards', 'purchases', 'sessions', 'snoozes', 'dice', 'grand'];
+const LISTS = ['tasks', 'completions', 'goals', 'goalLogs', 'away', 'lowEnergy', 'routines', 'rewards', 'purchases', 'sessions', 'snoozes', 'dice', 'grand', 'workouts'];
 
 const empty = () => ({
   version: 1,

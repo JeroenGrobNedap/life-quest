@@ -11,6 +11,7 @@
   --medium: #facc15;
   --hard: #fb923c;
   --impossible: #f87171;
+  --legendary: #e879f9;
   --g0: #1d212c;
   --g1: #0e4429;
   --g2: #006d32;
@@ -113,6 +114,7 @@ main { max-width: 860px; margin: 0 auto; padding: 0 16px; }
 .tag.medium { color: var(--medium); }
 .tag.hard { color: var(--hard); }
 .tag.impossible { color: var(--impossible); }
+.tag.legendary { color: var(--legendary); }
 
 /* ---------- today ---------- */
 .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -264,6 +266,9 @@ input:focus { border-color: var(--accent); }
 .diff button[data-diff=medium].on { color: var(--medium); }
 .diff button[data-diff=hard].on { color: var(--hard); }
 .diff button[data-diff=impossible].on { color: var(--impossible); }
+.diff button[data-diff=legendary].on, .diff button[data-ediff=legendary].on, .diff button[data-hdiff=legendary].on { color: var(--legendary); }
+.diff { grid-template-columns: repeat(3, 1fr); }
+@media (min-width: 420px) { .diff { grid-template-columns: repeat(5, 1fr); } }
 .when { display: none; }
 .when.show { display: block; }
 .dialog-actions { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
@@ -515,3 +520,14 @@ body.has-timer main { padding-bottom: 170px; }
 .grand-mini { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; width: 100%; margin-top: 10px; background: none; border: 0; padding: 0; color: var(--muted); font: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
 .shelf { display: grid; gap: 6px; }
 .trophy { display: flex; gap: 10px; align-items: center; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+
+/* ---------- v17: exercise ---------- */
+.ex-types { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.ex-types button, .ex-mins button { font: inherit; font-size: .85rem; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 6px 11px; cursor: pointer; }
+.ex-types button.on, .ex-mins button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ex-mins { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.workout { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin-bottom: 6px; color: inherit; font: inherit; cursor: pointer; }
+.workout .wicon { font-size: 1.4rem; }
+.workout .wbody { flex: 1; min-width: 0; }
+.workout .wmin { font-weight: 700; color: var(--easy); white-space: nowrap; }
+#workoutForm .field { margin-top: 12px; }
