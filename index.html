@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=12">
+  <link rel="stylesheet" href="css/style.css?v=13">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -27,7 +27,7 @@
     <button data-view="tasks">📋<span>Tasks</span></button>
     <button data-view="goals">🎯<span>Goals</span></button>
     <button data-view="progress">📈<span>Progress</span></button>
-    <button data-view="achievements">🏆<span>Badges</span></button>
+    <button data-view="achievements">🎁<span>Rewards</span></button>
     <button data-view="settings">⚙️<span>Settings</span></button>
   </nav>
 
@@ -210,6 +210,24 @@
 
   <div id="timerBar" hidden></div>
 
+  <dialog id="rewardDialog">
+    <form id="rewardForm" novalidate>
+      <h2 id="rewardTitle">New reward</h2>
+      <div class="field-row" style="grid-template-columns:72px 1fr">
+        <label class="field"><span>Icon</span><input name="icon" maxlength="4" placeholder="🎁" autocomplete="off"></label>
+        <label class="field"><span>Reward</span><input name="name" maxlength="50" placeholder="e.g. One episode of a show" autocomplete="off" required></label>
+      </div>
+      <label class="field"><span>Cost in coins 🪙</span><input type="number" name="cost" min="1" max="100000" value="100" inputmode="numeric"></label>
+      <small>Every XP you earn gives 1 coin. Spending coins never lowers your XP or level.</small>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger ghost" id="deleteRewardBtn">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="cancelRewardBtn">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="routineDialog">
     <form id="routineForm" novalidate>
       <h2 id="routineTitle">New routine</h2>
@@ -264,6 +282,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=12"></script>
+  <script type="module" src="js/app.js?v=13"></script>
 </body>
 </html>

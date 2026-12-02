@@ -474,3 +474,19 @@ body.has-timer main { padding-bottom: 170px; }
 .pick-title { font-size: 1.2rem; font-weight: 700; margin: 4px 0; overflow-wrap: anywhere; }
 .pick-card .meta { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
 .pick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* ---------- v13: reward shop & dice ---------- */
+.shop-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.coins { font-size: 1.1rem; } .coins b { font-size: 1.4rem; color: var(--medium); }
+.reward { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); }
+.reward-name { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: var(--text); font: inherit; cursor: pointer; overflow-wrap: anywhere; padding: 0; }
+.reward .ricon { font-size: 1.2rem; margin-right: 4px; }
+.reward:not(.can) .reward-name { color: var(--muted); }
+.idea-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.purchase { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; }
+.item.lucky { border-color: var(--medium); }
+.lucky-tag { color: var(--medium); font-weight: 700; }
+.dice-done { font-size: .82rem; color: var(--medium); align-self: center; }
+.rolling { animation: roll .7s ease-in-out; }
+@keyframes roll { 0% { transform: rotate(0) } 50% { transform: rotate(200deg) scale(1.1) } 100% { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .rolling { animation: none; } }

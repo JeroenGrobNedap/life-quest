@@ -4,12 +4,12 @@ import {
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
   liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor,
-} from './logic.js?v=12';
+} from './logic.js?v=13';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=12';
+} from './store.js?v=13';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -191,12 +191,13 @@ function itemRow(s, it, isNext = false) {
   const st = lowEasy ? `🌙 Low-energy day: 🪶 ${esc(task.easier.text)}` : statusText(s, it);
   const when = movedFrom ? `Moved from ${fmtDate(movedFrom)}` : esc(scheduleLabel(task));
   const canMore = !comp;
-  return `<div class="item ${STATUS_CLASS[status] || ''}${isNext ? ' next' : ''}">
+  const lucky = date === today() && diceFor(s, date)?.taskId === task.id;
+  return `<div class="item ${STATUS_CLASS[status] || ''}${isNext ? ' next' : ''}${lucky ? ' lucky' : ''}">
     <button class="check" data-action="${comp ? 'undo' : 'complete'}" data-task="${task.id}" data-date="${date}"
       ${lowEasy ? 'data-version="easy"' : ''} ${comp ? `data-comp="${comp.id}"` : ''} aria-label="${comp ? 'Undo' : 'Mark as done'}">${STATUS_ICON[status] || '✓'}</button>
     <div class="body">
       <div class="title">${esc(task.title)}</div>
-      <div class="meta"><span class="tag ${shownDiff}">${d.label}</span> ${when}${bell(task)}</div>
+      <div class="meta"><span class="tag ${shownDiff}">${d.label}</span> ${when}${bell(task)}${lucky ? ' <span class="lucky-tag">🎲 2× XP</span>' : ''}</div>
       ${st ? `<div class="status-line">${st}</div>` : ''}
       ${versionButtons(it, mainKey)}
     </div>
@@ -268,6 +269,7 @@ const VIEWS = {
         ${levelBar(lv)}
         ${!holiday ? `<div class="hero-actions">
           ${openCount || back.length || any.some(i => !i.comp) ? `<button class="btn small primary" data-action="what-now">🧭 What now?</button>` : ''}
+          ${diceFor(s, t) ? `<span class="dice-done">🎲 ${esc(diceFor(s, t).title)}: 2× XP</span>` : openCount ? `<button class="btn small ghost" data-action="roll-dice">🎲 Roll the dice</button>` : ''}
           <button class="btn small ${low ? 'primary' : 'ghost'}" data-action="low-energy" aria-pressed="${low}">🔋 ${low ? 'Low-energy day: on' : 'Low-energy day'}</button>
         </div>` : ''}
       </section>
@@ -467,7 +469,8 @@ const VIEWS = {
         </div>
       </div>`;
     };
-    return `<div class="section" style="margin-top:4px"><span>Achievements</span><span>${unlocked} / ${ACHIEVEMENTS.length}</span></div>
+    return `${shopCard(s, stats)}
+      <div class="section" style="margin-top:4px"><span>Achievements</span><span>${unlocked} / ${ACHIEVEMENTS.length}</span></div>
       ${ACHIEVEMENT_GROUPS.map(gr => {
         const list = ACHIEVEMENTS.filter(a => a.group === gr.id);
         const got = list.filter(a => s.achievements[a.id]).length;
@@ -612,6 +615,53 @@ function hbars(entries) {
   const max = Math.max(1, ...entries.map(e => e[1]));
   return `<div class="hbars">${entries.map(([label, n]) =>
     `<div class="hbar"><span>${label}</span>${bar(n / max)}<b>${n}</b></div>`).join('')}</div>`;
+}
+
+const REWARD_IDEAS = [
+  ['📺', 'One episode of a show', 100], ['🍫', 'A nice snack', 50], ['🎮', 'One hour of gaming', 150],
+  ['☕', 'Fancy coffee out', 200], ['🥡', 'Order takeaway', 500], ['🛍️', 'Buy something small I want', 1000],
+];
+const coinsOf = stats => stats.totalXP - stats.coinsSpent;
+
+function shopCard(s, stats) {
+  const coins = coinsOf(stats);
+  const rewards = (s.rewards || []).filter(r => !r.deleted).sort((a, b) => a.cost - b.cost);
+  const ideas = REWARD_IDEAS.filter(([, t]) => !rewards.some(r => r.title === t));
+  const recent = (s.purchases || []).filter(p => !p.deleted).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 5);
+  const row = r => {
+    const can = coins >= r.cost;
+    return `<div class="reward ${can ? 'can' : ''}">
+      <button class="reward-name" data-action="edit-reward" data-reward="${r.id}" title="Edit"><span class="ricon">${esc(r.icon || '🎁')}</span> ${esc(r.title)}</button>
+      <button class="btn small ${can ? 'primary' : 'ghost'}" data-action="buy-reward" data-reward="${r.id}" ${can ? '' : 'disabled'}>
+        ${can ? `Get · ${r.cost} 🪙` : `${r.cost - coins} 🪙 to go`}</button>
+    </div>`;
+  };
+  return `<section class="card">
+    <div class="shop-top"><h3 style="margin:0">🎁 Reward shop</h3><div class="coins"><b>${coins.toLocaleString()}</b> 🪙</div></div>
+    <p class="small" style="margin-top:4px">Every XP gives 1 coin. Spending coins never lowers your XP or level.</p>
+    ${rewards.map(row).join('')}
+    ${ideas.length ? `${rewards.length ? '<details><summary class="small">Ideas</summary>' : `<p class="small">Add rewards you'd really enjoy. Some ideas (tap to add):</p>`}
+      <div class="chips idea-chips">${ideas.map(([i, t, c]) => `<button class="vbtn" data-action="add-reward-idea" data-icon="${i}" data-title="${esc(t)}" data-cost="${c}">${i} ${esc(t)} <b>${c}</b></button>`).join('')}</div>
+      ${rewards.length ? '</details>' : ''}` : ''}
+    <button class="btn small" data-action="new-reward" style="margin-top:8px">+ Add reward</button>
+    ${recent.length ? `<details style="margin-top:10px"><summary class="small">Recently enjoyed</summary>
+      ${recent.map(p => `<div class="purchase"><span>${esc(p.icon || '🎁')} ${esc(p.title)} <span class="small">· ${fmtDate(p.at.slice(0, 10))} · ${p.cost} 🪙</span></span>
+        ${p.at.slice(0, 10) === today() ? `<button class="btn small ghost" data-action="undo-purchase" data-purchase="${p.id}">Undo</button>` : ''}</div>`).join('')}
+    </details>` : ''}
+  </section>`;
+}
+
+function buyReward(id, el) {
+  const s = getState();
+  const r = (s.rewards || []).find(x => x.id === id);
+  if (!r || coinsOf(computeStats(s)) < r.cost) return;
+  if (!confirm(`Spend ${r.cost} coins on "${r.title}"?`)) return;
+  update(st => {
+    st.purchases = st.purchases || [];
+    st.purchases.push({ id: uid(), rewardId: r.id, title: r.title, icon: r.icon, cost: r.cost, at: now(), updatedAt: now() });
+  });
+  celebrate(el?.getBoundingClientRect(), 0, true);
+  toast(`${esc(r.icon || '🎁')} Enjoy <b>${esc(r.title)}</b>! You earned it.`, true);
 }
 
 function focusCard(stats) {
@@ -910,6 +960,7 @@ function addToGoal(goalId, amount, el) {
 // Award goals that were just reached (bonus XP), and achievements
 function checkProgress() {
   syncRoutineBonuses();
+  syncDiceBonus();
   const s = getState();
   const t = today();
   let stats = computeStats(s);
@@ -968,7 +1019,7 @@ function floatText(rect, text) {
 
 function celebrate(rect, xp, small = false) {
   if (!getState().settings.celebrate || !rect || reducedMotion()) return;
-  floatText(rect, `+${xp} XP`);
+  if (xp) floatText(rect, `+${xp} XP`);
   const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
   const colors = ['#8b7cf6', '#4ade80', '#facc15', '#fb923c', '#f87171', '#60a5fa'];
   for (let i = 0; i < (small ? 8 : 22); i++) {
@@ -1475,6 +1526,81 @@ picker.addEventListener('click', e => {
 });
 
 // ======================================================================
+// Reward dialog
+// ======================================================================
+const wDialog = $('#rewardDialog');
+const wForm = $('#rewardForm');
+let wEditing = null;
+function openRewardDialog(r) {
+  wEditing = r || null;
+  wForm.reset();
+  $('#rewardTitle').textContent = r ? 'Edit reward' : 'New reward';
+  wForm.elements.icon.value = r?.icon || '';
+  wForm.elements.name.value = r?.title || '';
+  wForm.elements.cost.value = r?.cost || 100;
+  $('#deleteRewardBtn').hidden = !r;
+  wDialog.showModal();
+  if (!r) wForm.elements.name.focus();
+}
+$('#cancelRewardBtn').addEventListener('click', () => wDialog.close());
+wDialog.addEventListener('click', e => { if (e.target === wDialog) wDialog.close(); });
+$('#deleteRewardBtn').addEventListener('click', () => {
+  if (!wEditing || !confirm(`Delete the reward "${wEditing.title}"?`)) return;
+  update(s => { const r = s.rewards.find(x => x.id === wEditing.id); if (r) { r.deleted = true; r.updatedAt = now(); } });
+  wDialog.close();
+});
+wForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const title = wForm.elements.name.value.trim();
+  if (!title) { wForm.elements.name.focus(); return; }
+  const data = { title, icon: wForm.elements.icon.value.trim() || '🎁', cost: Math.max(1, Math.min(100000, parseInt(wForm.elements.cost.value, 10) || 100)) };
+  update(s => {
+    s.rewards = s.rewards || [];
+    if (wEditing) { const r = s.rewards.find(x => x.id === wEditing.id); if (r) Object.assign(r, data, { updatedAt: now() }); }
+    else s.rewards.push({ id: uid(), ...data, updatedAt: now() });
+  });
+  wDialog.close();
+});
+
+// ======================================================================
+// Daily dice: one task a day gives double XP
+// ======================================================================
+const diceFor = (s, d) => (s.dice || []).find(x => !x.deleted && x.date === d);
+
+function rollDice(el) {
+  const s = getState(), t = today();
+  if (diceFor(s, t)) return;
+  const open = todayItems(s, t).filter(i => i.status === 'open' && i.date === t);
+  if (!open.length) { toast('Nothing open to roll for today 🙂'); return; }
+  el.disabled = true; el.classList.add('rolling');
+  setTimeout(() => {
+    const pick = open[Math.floor(Math.random() * open.length)];
+    update(st => { st.dice = st.dice || []; st.dice.push({ id: 'dice-' + t, date: t, taskId: pick.task.id, title: pick.task.title, updatedAt: now() }); });
+    toast(`🎲 Today's lucky task: <b>${esc(pick.task.title)}</b>. Double XP!`, true);
+  }, 700);
+}
+
+// Give the dice bonus (same XP again) while today's dice task is done
+function syncDiceBonus() {
+  const s = getState(), t = today();
+  const dice = diceFor(s, t);
+  if (!dice) return;
+  const task = s.tasks.find(x => x.id === dice.taskId);
+  const comp = task && compFor(buildIndex(s), task, t);
+  const want = comp && (comp.kind === 'done' || comp.kind === 'partial') ? comp.xp || 0 : 0;
+  const id = 'dice-bonus-' + t;
+  const c = s.completions.find(x => x.id === id);
+  const have = c && !c.deleted ? c.xp : 0;
+  if (want === have) return;
+  update(st => {
+    const x = st.completions.find(y => y.id === id);
+    if (x) Object.assign(x, { xp: want || x.xp, deleted: !want, doneOn: t, updatedAt: now() });
+    else st.completions.push({ id, kind: 'bonus', source: 'dice', taskTitle: dice.title, xp: want, date: t, doneOn: t, completedAt: now(), updatedAt: now() });
+  });
+  if (want > have && !have) toast(`🎲 Lucky task done: +${want} bonus XP!`);
+}
+
+// ======================================================================
 // Routine dialog
 // ======================================================================
 const rDialog = $('#routineDialog');
@@ -1576,6 +1702,12 @@ document.addEventListener('click', e => {
     case 'new-away': openAwayDialog(); break;
     case 'new-routine': openRoutineDialog(); break;
     case 'what-now': openPicker(); break;
+    case 'new-reward': openRewardDialog(); break;
+    case 'edit-reward': openRewardDialog((st.rewards || []).find(r => r.id === b.dataset.reward)); break;
+    case 'add-reward-idea': update(x => { x.rewards = x.rewards || []; x.rewards.push({ id: uid(), icon: b.dataset.icon, title: b.dataset.title, cost: +b.dataset.cost, updatedAt: now() }); }); break;
+    case 'buy-reward': buyReward(b.dataset.reward, b); break;
+    case 'undo-purchase': update(x => { const p = x.purchases.find(y => y.id === b.dataset.purchase); if (p) { p.deleted = true; p.updatedAt = now(); } }); toast('Coins given back 🪙'); break;
+    case 'roll-dice': rollDice(b); break;
     case 'edit-routine': openRoutineDialog(liveRoutines(st).find(r => r.id === b.dataset.routine)); break;
     case 'edit-away': openAwayDialog((st.away || []).find(a => a.id === b.dataset.away)); break;
     case 'remove-reason': removeReason(b.dataset.reason); break;
