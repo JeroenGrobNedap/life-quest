@@ -3,12 +3,13 @@ import {
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
-} from './logic.js?v=10';
+  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf,
+} from './logic.js?v=11';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=10';
+} from './store.js?v=11';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -55,6 +56,12 @@ function levelBar(lv) {
   </div>`;
 }
 
+const partIcon = (s, t) => {
+  const r = routineOf(s, t.id);
+  if (r) return ` · 🔁 ${esc(r.title)}`;
+  const p = DAY_PARTS.find(x => x.key === (t.dayPart || ''));
+  return t.dayPart ? ` · ${p.icon}` : '';
+};
 const bell = t => t.reminderTime ? ` <span class="bell">· 🔔 ${esc(t.reminderTime)}</span>` : '';
 
 const STATUS_ICON = { done: '✓', partial: '◐', skip: '⤼', 'skip-free': '⤼', moved: '➜', away: '🏖', rest: '🌙', open: '✓' };
@@ -99,7 +106,82 @@ function versionButtons(it, mainKey = 'normal') {
   return list.length ? `<div class="versions">${list.join('')}</div>` : '';
 }
 
-function itemRow(s, it) {
+// Today's list, split into parts of the day, with routines as light groups
+function todayList(s, items) {
+  const routines = liveRoutines(s);
+  const usesParts = routines.length || items.some(i => i.task.dayPart);
+  const ORDER = { open: 0, moved: 2, 'skip-free': 2, skip: 2, partial: 3, done: 3 };
+  const loose = list => list.sort((a, b) => ORDER[a.status] - ORDER[b.status]).map(i => itemRow(s, i)).join('');
+  if (!usesParts) return loose(items);
+
+  const now = currentDayPart();
+  const inRoutine = new Map(); // routine id → its items, in routine order
+  const rest = [];
+  for (const i of items) {
+    const r = routineOf(s, i.task.id);
+    if (r) { if (!inRoutine.has(r.id)) inRoutine.set(r.id, []); inRoutine.get(r.id).push(i); }
+    else rest.push(i);
+  }
+  return DAY_PARTS.map(p => {
+    const rs = routines.filter(r => (r.dayPart || '') === p.key && inRoutine.has(r.id));
+    const ls = rest.filter(i => (i.task.dayPart || '') === p.key);
+    if (!rs.length && !ls.length) return '';
+    const blocks = rs.map(r => routineBlock(s, r, inRoutine.get(r.id))).join('');
+    return `<div class="part ${p.key === now ? 'now' : ''}">
+      <div class="part-head">${p.icon} ${p.label}${p.key === now ? ' <span class="now-pill">now</span>' : ''}</div>
+      ${blocks}${loose(ls)}
+    </div>`;
+  }).join('');
+}
+
+const NEUTRAL_ST = new Set(['skip-free', 'moved', 'away', 'rest']);
+const isDoneSt = st => st === 'done' || st === 'partial';
+
+function routineBlock(s, r, list) {
+  const order = r.taskIds || [];
+  list.sort((a, b) => order.indexOf(a.task.id) - order.indexOf(b.task.id));
+  const counted = list.filter(i => !NEUTRAL_ST.has(i.status));
+  const done = counted.filter(i => isDoneSt(i.status)).length;
+  const complete = counted.length > 0 && done === counted.length && done >= 2;
+  const next = list.find(i => i.status === 'open');
+  return `<div class="routine ${complete ? 'complete' : ''}">
+    <div class="routine-head"><span>🔁 <b>${esc(r.title)}</b></span>
+      <span class="small">${done}/${counted.length}${complete ? ` · ✓ +${ROUTINE_BONUS} bonus` : ` · +${ROUTINE_BONUS} bonus when all done`}</span></div>
+    ${list.map(i => itemRow(s, i, i === next)).join('')}
+  </div>`;
+}
+
+// Give (or take back) today's routine bonuses. Safe to call often.
+function syncRoutineBonuses() {
+  const s = getState();
+  const t = today();
+  const ix = buildIndex(s);
+  const items = todayItems(s, t, ix);
+  const changes = [];
+  for (const r of liveRoutines(s)) {
+    const list = items.filter(i => (r.taskIds || []).includes(i.task.id) && !NEUTRAL_ST.has(i.status));
+    const done = list.filter(i => isDoneSt(i.status)).length;
+    const complete = list.length > 0 && done === list.length && done >= 2;
+    const id = `routine-${r.id}-${t}`;
+    const c = s.completions.find(x => x.id === id);
+    const has = c && !c.deleted;
+    if (complete !== !!has) changes.push({ r, id, complete });
+  }
+  if (!changes.length) return;
+  update(st => {
+    for (const { r, id, complete } of changes) {
+      const c = st.completions.find(x => x.id === id);
+      if (c) { c.deleted = !complete; c.updatedAt = now(); if (complete) { c.doneOn = t; c.completedAt = now(); } }
+      else if (complete) st.completions.push({
+        id, kind: 'bonus', source: 'routine', routineId: r.id, taskTitle: r.title, xp: ROUTINE_BONUS,
+        date: t, doneOn: t, completedAt: now(), updatedAt: now(),
+      });
+    }
+  });
+  changes.filter(c => c.complete).forEach(c => toast(`🔁 <b>${esc(c.r.title)}</b> complete! +${ROUTINE_BONUS} bonus XP`, true));
+}
+
+function itemRow(s, it, isNext = false) {
   const { task, date, comp, status, movedFrom } = it;
   // Low-energy day: the circle does the easier version
   const lowEasy = !comp && isLowEnergy(s, date) && lowEnergyVersion(task);
@@ -109,7 +191,7 @@ function itemRow(s, it) {
   const st = lowEasy ? `🌙 Low-energy day: 🪶 ${esc(task.easier.text)}` : statusText(s, it);
   const when = movedFrom ? `Moved from ${fmtDate(movedFrom)}` : esc(scheduleLabel(task));
   const canMore = !comp;
-  return `<div class="item ${STATUS_CLASS[status] || ''}">
+  return `<div class="item ${STATUS_CLASS[status] || ''}${isNext ? ' next' : ''}">
     <button class="check" data-action="${comp ? 'undo' : 'complete'}" data-task="${task.id}" data-date="${date}"
       ${lowEasy ? 'data-version="easy"' : ''} ${comp ? `data-comp="${comp.id}"` : ''} aria-label="${comp ? 'Undo' : 'Mark as done'}">${STATUS_ICON[status] || '✓'}</button>
     <div class="body">
@@ -201,7 +283,7 @@ const VIEWS = {
       ${back.length ? `<div class="banner">🌙 ${back.length} ${back.length === 1 ? 'task is' : 'tasks are'} waiting in your backlog. No rush, pick ${back.length === 1 ? 'it' : 'one'} up whenever you're ready.</div>` : ''}
 
       <div class="section"><span>Today</span><span>${items.length ? `${doneCount} done${skipCount ? ` · ${skipCount} skipped/moved` : ''} · ${items.length} total` : ''}</span></div>
-      ${items.length ? items.map(i => itemRow(s, i)).join('') : `<div class="empty">${!hasTasks
+      ${items.length ? todayList(s, items) : `<div class="empty">${!hasTasks
         ? 'No tasks yet. Tap <b>+</b> to add your first one.'
         : paused.length ? 'Everything is paused today. Rest well 💜' : 'Nothing scheduled for today ✨'}</div>`}
       ${items.length ? `<p class="hint">Tap the circle when it's done. Tap <b>⋯</b> for <i>part done</i>, <i>move to tomorrow</i> or <i>couldn't do it</i>.</p>` : ''}
@@ -237,7 +319,7 @@ const VIEWS = {
     const row = x => `<button class="item" data-action="edit-task" data-task="${x.id}">
       <div class="body">
         <div class="title">${esc(x.title)}</div>
-        <div class="meta"><span class="tag ${x.difficulty}">${DIFFICULTY[x.difficulty].label}</span> ${esc(scheduleLabel(x))}${bell(x)}${x.easier?.text ? ' · 🪶' : ''}${x.harder?.text ? ' · 💪' : ''}</div>
+        <div class="meta"><span class="tag ${x.difficulty}">${DIFFICULTY[x.difficulty].label}</span> ${esc(scheduleLabel(x))}${bell(x)}${x.easier?.text ? ' · 🪶' : ''}${x.harder?.text ? ' · 💪' : ''}${partIcon(s, x)}</div>
       </div>
       <div class="xp">+${DIFFICULTY[x.difficulty].xp}</div><span class="chev">›</span>
     </button>`;
@@ -259,7 +341,21 @@ const VIEWS = {
         <span>🏖️ <b>${n}</b><br><span class="small">${range}${a.note ? ` · ${esc(a.note)}` : ''}</span></span><span class="chev">›</span></button>`;
     };
 
+    const routines = liveRoutines(s);
+    const routineRow = r => {
+      const names = (r.taskIds || []).map(id => tasks.find(x => x.id === id)?.title).filter(Boolean);
+      const part = DAY_PARTS.find(p => p.key === (r.dayPart || ''));
+      return `<button class="away-row" data-action="edit-routine" data-routine="${r.id}">
+        <span>🔁 <b>${esc(r.title)}</b> <span class="small">· ${part.icon} ${part.label}</span><br><span class="small">${names.map(esc).join(' → ') || 'No tasks yet'}</span></span><span class="chev">›</span></button>`;
+    };
+
     return `
+      <section class="card">
+        <h3>🔁 Routines</h3>
+        ${routines.length ? routines.map(routineRow).join('') : '<p class="small" style="margin-top:0">Group tasks you do one after another, like a morning routine. Each task stays separate; finishing them all gives a small bonus.</p>'}
+        <button class="btn small" data-action="new-routine">+ New routine</button>
+      </section>
+
       <section class="card">
         <h3>🏖️ Time away</h3>
         ${awayList.length ? awayList.map(awayRow).join('') : '<p class="small" style="margin-top:0">Going away or on holiday? Plan it here and those days are paused: no backlog, no broken streaks.</p>'}
@@ -790,6 +886,7 @@ function addToGoal(goalId, amount, el) {
 
 // Award goals that were just reached (bonus XP), and achievements
 function checkProgress() {
+  syncRoutineBonuses();
   const s = getState();
   const t = today();
   let stats = computeStats(s);
@@ -870,7 +967,7 @@ function celebrate(rect, xp, small = false) {
 // ======================================================================
 const dialog = $('#taskDialog');
 const form = $('#taskForm');
-let editing = null, fType = 'daily', fDays = new Set(), fDiff = 'easy', fEasyDiff = 'easy', fHardDiff = 'hard';
+let editing = null, fType = 'daily', fDays = new Set(), fDiff = 'easy', fEasyDiff = 'easy', fHardDiff = 'hard', fPart = '';
 
 $('#dayChips').innerHTML = WEEKDAYS.map(w => `<button type="button" data-day="${w.d}" title="${w.long}">${w.short}</button>`).join('');
 const diffButtons = (mult, attr = 'diff') => Object.entries(DIFFICULTY).map(([k, d]) =>
@@ -897,6 +994,10 @@ function openTaskDialog(task) {
   fEasyDiff = task?.easier?.difficulty || stepDiff(fDiff, -1);
   fHardDiff = task?.harder?.difficulty || stepDiff(fDiff, 1);
   $('#versionsBox').open = !!(task?.easier?.text || task?.harder?.text);
+  fPart = task?.dayPart || '';
+  const inR = task && routineOf(getState(), task.id);
+  $('#partHint').hidden = !inR;
+  if (inR) $('#partHint').textContent = `This task is in the routine "${inR.title}", so it shows where that routine is.`;
   $('#deleteTaskBtn').hidden = !task;
   syncForm();
   dialog.showModal();
@@ -908,6 +1009,7 @@ function syncForm() {
   form.querySelectorAll('.when').forEach(el => el.classList.toggle('show', el.dataset.when === fType));
   form.querySelectorAll('#dayChips button').forEach(b => b.classList.toggle('on', fDays.has(+b.dataset.day)));
   form.querySelectorAll('#diffSeg button').forEach(b => b.classList.toggle('on', b.dataset.diff === fDiff));
+  form.querySelectorAll('#partSeg button').forEach(b => b.classList.toggle('on', b.dataset.part === fPart));
   form.querySelectorAll('#easierSeg button').forEach(b => b.classList.toggle('on', b.dataset.ediff === fEasyDiff));
   form.querySelectorAll('#harderSeg button').forEach(b => b.classList.toggle('on', b.dataset.hdiff === fHardDiff));
 }
@@ -921,6 +1023,7 @@ form.addEventListener('click', e => {
     fDays.has(d) ? fDays.delete(d) : fDays.add(d);
     syncForm();
   } else if (b.dataset.diff) { fDiff = b.dataset.diff; syncForm(); }
+  else if (b.dataset.part != null) { fPart = b.dataset.part; syncForm(); }
   else if (b.dataset.ediff) { fEasyDiff = b.dataset.ediff; syncForm(); }
   else if (b.dataset.hdiff) { fHardDiff = b.dataset.hdiff; syncForm(); }
 });
@@ -952,6 +1055,7 @@ form.addEventListener('submit', e => {
     dayOfMonth: fType === 'monthly' ? dom : null,
     dueDate: fType === 'once' ? (form.elements.dueDate.value || null) : null,
     reminderTime: form.elements.reminderTime.value || null,
+    dayPart: fPart || null,
     easier: form.elements.easierText.value.trim() ? { text: form.elements.easierText.value.trim(), difficulty: fEasyDiff } : null,
     harder: form.elements.harderText.value.trim() ? { text: form.elements.harderText.value.trim(), difficulty: fHardDiff } : null,
   };
@@ -1131,6 +1235,76 @@ aForm.addEventListener('submit', e => {
 });
 
 // ======================================================================
+// Routine dialog
+// ======================================================================
+const rDialog = $('#routineDialog');
+const rForm = $('#routineForm');
+let rEditing = null, rPart = 'morning';
+
+function openRoutineDialog(r) {
+  rEditing = r || null;
+  rForm.reset();
+  $('#routineTitle').textContent = r ? 'Edit routine' : 'New routine';
+  rForm.elements.name.value = r?.title || '';
+  rPart = r ? (r.dayPart || '') : 'morning';
+  const s = getState();
+  const chosen = r?.taskIds || [];
+  const tasks = liveTasks(s).filter(t => t.type !== 'once' || t.dueDate);
+  const ordered = [...chosen.map(id => tasks.find(t => t.id === id)).filter(Boolean), ...tasks.filter(t => !chosen.includes(t.id))];
+  $('#routineTasks').innerHTML = ordered.map(t => {
+    const other = routineOf(s, t.id);
+    const note = other && other.id !== r?.id ? ` <span class="small">· now in "${esc(other.title)}"</span>` : '';
+    return `<div class="rrow"><label><input type="checkbox" value="${t.id}" ${chosen.includes(t.id) ? 'checked' : ''}> ${esc(t.title)} <span class="small">· ${esc(scheduleLabel(t))}</span>${note}</label>
+      <span class="rmove"><button type="button" data-move="-1" aria-label="Move up">↑</button><button type="button" data-move="1" aria-label="Move down">↓</button></span></div>`;
+  }).join('') || '<p class="small">No tasks yet. Add some tasks first.</p>';
+  $('#deleteRoutineBtn').hidden = !r;
+  syncRoutineForm();
+  rDialog.showModal();
+  if (!r) rForm.elements.name.focus();
+}
+const syncRoutineForm = () => rForm.querySelectorAll('#rPartSeg button').forEach(b => b.classList.toggle('on', b.dataset.rpart === rPart));
+rForm.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.rpart != null) { rPart = b.dataset.rpart; syncRoutineForm(); }
+  else if (b.dataset.move) {
+    const row = b.closest('.rrow');
+    const sib = +b.dataset.move < 0 ? row.previousElementSibling : row.nextElementSibling;
+    if (sib) +b.dataset.move < 0 ? sib.before(row) : sib.after(row);
+    row.querySelector('input').checked = true;
+  }
+});
+$('#cancelRoutineBtn').addEventListener('click', () => rDialog.close());
+rDialog.addEventListener('click', e => { if (e.target === rDialog) rDialog.close(); });
+$('#deleteRoutineBtn').addEventListener('click', () => {
+  if (!rEditing || !confirm(`Delete the routine "${rEditing.title}"? The tasks themselves stay.`)) return;
+  update(s => { const r = s.routines.find(x => x.id === rEditing.id); if (r) { r.deleted = true; r.updatedAt = now(); } });
+  rDialog.close();
+});
+rForm.addEventListener('submit', e => {
+  e.preventDefault();
+  const title = rForm.elements.name.value.trim();
+  if (!title) { rForm.elements.name.focus(); return; }
+  const taskIds = [...rForm.querySelectorAll('#routineTasks input:checked')].map(i => i.value);
+  if (taskIds.length < 2) { toast('Pick at least 2 tasks for a routine 🙂'); return; }
+  update(s => {
+    s.routines = s.routines || [];
+    const id = rEditing?.id || uid();
+    // A task can only be in one routine
+    for (const r of s.routines) {
+      if (r.id === id || r.deleted) continue;
+      const keep = (r.taskIds || []).filter(x => !taskIds.includes(x));
+      if (keep.length !== (r.taskIds || []).length) { r.taskIds = keep; r.updatedAt = now(); }
+    }
+    const data = { title, dayPart: rPart || null, taskIds };
+    if (rEditing) { const r = s.routines.find(x => x.id === id); if (r) Object.assign(r, data, { updatedAt: now() }); }
+    else s.routines.push({ id, ...data, createdAt: now(), updatedAt: now() });
+  });
+  rDialog.close();
+  if (!rEditing) toast(`🔁 Routine <b>${esc(title)}</b> added`);
+});
+
+// ======================================================================
 // Global events
 // ======================================================================
 function go(v) {
@@ -1160,6 +1334,8 @@ document.addEventListener('click', e => {
     case 'edit-task': openTaskDialog(task); break;
     case 'new-goal': openGoalDialog(); break;
     case 'new-away': openAwayDialog(); break;
+    case 'new-routine': openRoutineDialog(); break;
+    case 'edit-routine': openRoutineDialog(liveRoutines(st).find(r => r.id === b.dataset.routine)); break;
     case 'edit-away': openAwayDialog((st.away || []).find(a => a.id === b.dataset.away)); break;
     case 'remove-reason': removeReason(b.dataset.reason); break;
     case 'reset-reasons': update(x => { x.settings.skipReasons = null; x.settings.updatedAt = now(); }); break;

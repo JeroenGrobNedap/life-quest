@@ -132,6 +132,19 @@ export const liveTasks = s => s.tasks.filter(t => !t.deleted);
 export const liveGoals = s => (s.goals || []).filter(g => !g.deleted);
 export const liveAway = s => (s.away || []).filter(a => !a.deleted);
 export const liveCompletions = s => s.completions.filter(c => !c.deleted);
+export const liveRoutines = s => (s.routines || []).filter(r => !r.deleted);
+
+// Parts of the day. A task (or routine) without one shows under "Whenever".
+export const DAY_PARTS = [
+  { key: 'morning',   icon: '🌅', label: 'Morning' },
+  { key: 'afternoon', icon: '☀️', label: 'Afternoon' },
+  { key: 'evening',   icon: '🌙', label: 'Evening' },
+  { key: '',          icon: '🕊️', label: 'Whenever today' },
+];
+export const currentDayPart = (h = new Date().getHours()) => h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
+export const ROUTINE_BONUS = 10;
+// The routine a task belongs to (a task is in at most one)
+export const routineOf = (s, taskId) => liveRoutines(s).find(r => (r.taskIds || []).includes(taskId));
 export const isLowEnergy = (s, ds) => (s.lowEnergy || []).some(x => !x.deleted && x.on && x.date === ds);
 
 // ---------- index: fast lookups for one state snapshot ----------
@@ -385,7 +398,7 @@ export function computeStats(s, ix = buildIndex(s)) {
     if (c.xp) addXP(c.doneOn, c.xp);
     dailySkips[c.date] = (dailySkips[c.date] || 0) + 1;
   }
-  for (const c of live.filter(c => c.kind === 'goal')) addXP(c.doneOn, c.xp);
+  for (const c of live.filter(c => c.kind === 'goal' || c.kind === 'bonus')) addXP(c.doneOn, c.xp);
 
   const t = today();
   const neutral = d => ix.isHoliday(d) || ix.low.has(d);
@@ -452,6 +465,7 @@ export function computeStats(s, ix = buildIndex(s)) {
     freePasses: skips.filter(c => ix.free.has(c.id)).length,
     partials: live.filter(c => c.kind === 'partial').length,
     easierDone: live.filter(c => c.kind === 'done' && c.version === 'easy').length,
+    routinesDone: live.filter(c => c.kind === 'bonus' && c.source === 'routine').length,
     harderDone: live.filter(c => c.kind === 'done' && c.version === 'hard').length,
     moves: live.filter(c => c.kind === 'moved').length,
     skipsByReason, skipsByTask, awayDays,
@@ -516,6 +530,8 @@ export const ACHIEVEMENTS = [
   A('gentle', 'show30',        '🌻', 'Regular',               'Do something on 30 different days',        30,    s => s.activeDays),
   A('gentle', 'show100',       '🌳', 'Deep Roots',            'Do something on 100 different days',       100,   s => s.activeDays),
 
+  A('habits', 'routine1',      '🔁', 'In the Flow',           'Finish a whole routine',                   1,     s => s.routinesDone),
+  A('habits', 'routine30',     '⚙️', 'Well-Oiled Machine',    'Finish a whole routine 30 times',          30,    s => s.routinesDone),
   A('habits', 'harder1',       '💪', 'Extra Mile',            'Do the harder version of a task',          1,     s => s.harderDone),
   A('habits', 'harder25',      '🏔️', 'Going Beyond',          'Do the harder version 25 times',           25,    s => s.harderDone),
   A('habits', 'early',         '🐦', 'Early Bird',            'Complete a task before 9:00',              1,     s => s.early),

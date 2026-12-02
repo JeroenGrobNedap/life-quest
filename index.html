@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=10">
+  <link rel="stylesheet" href="css/style.css?v=11">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -72,6 +72,17 @@
       <div class="field">
         <span>Difficulty</span>
         <div class="diff" id="diffSeg"></div>
+      </div>
+
+      <div class="field">
+        <span>Part of the day</span>
+        <div class="seg" id="partSeg">
+          <button type="button" data-part="morning">🌅 Morning</button>
+          <button type="button" data-part="afternoon">☀️ Afternoon</button>
+          <button type="button" data-part="evening">🌙 Evening</button>
+          <button type="button" data-part="">🕊️ Whenever</button>
+        </div>
+        <small id="partHint" hidden></small>
       </div>
 
       <details class="field versions-box" id="versionsBox">
@@ -184,6 +195,33 @@
     </div>
   </dialog>
 
+  <dialog id="routineDialog">
+    <form id="routineForm" novalidate>
+      <h2 id="routineTitle">New routine</h2>
+      <label class="field"><span>Name</span><input name="name" maxlength="50" placeholder="e.g. Morning routine" autocomplete="off" required></label>
+      <div class="field">
+        <span>Part of the day</span>
+        <div class="seg" id="rPartSeg">
+          <button type="button" data-rpart="morning">🌅 Morning</button>
+          <button type="button" data-rpart="afternoon">☀️ Afternoon</button>
+          <button type="button" data-rpart="evening">🌙 Evening</button>
+          <button type="button" data-rpart="">🕊️ Whenever</button>
+        </div>
+      </div>
+      <div class="field">
+        <span>Tasks, in order</span>
+        <small>Tick the tasks and use ↑ ↓ to set the order. Each task stays its own task with its own XP. Finishing all of them on a day gives +10 bonus XP.</small>
+        <div class="checklist routine-list" id="routineTasks"></div>
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="btn danger ghost" id="deleteRoutineBtn">Delete</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn ghost" id="cancelRoutineBtn">Cancel</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="awayDialog">
     <form id="awayForm" novalidate>
       <h2 id="awayTitle">Time away</h2>
@@ -211,6 +249,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=10"></script>
+  <script type="module" src="js/app.js?v=11"></script>
 </body>
 </html>

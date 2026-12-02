@@ -433,3 +433,20 @@ main { padding-bottom: 76px; }
 .vbtn.hard { border-color: color-mix(in srgb, var(--hard, #fb923c) 55%, var(--border)); }
 .vbtn.easy { border-color: color-mix(in srgb, var(--easy, #4ade80) 45%, var(--border)); }
 .vbtn:hover { background: var(--surface); }
+
+/* ---------- v11: parts of the day & routines ---------- */
+.part { margin-top: 14px; }
+.part-head { font-size: .8rem; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin: 0 2px 6px; }
+.part.now .part-head { color: var(--text); }
+.now-pill { font-size: .66rem; background: var(--accent); color: #fff; border-radius: 999px; padding: 1px 7px; margin-left: 4px; letter-spacing: 0; vertical-align: 1px; }
+.routine { border: 1px dashed var(--border); border-radius: var(--radius); padding: 8px 8px 0; margin-bottom: 10px; }
+.routine.complete { border-color: color-mix(in srgb, var(--easy) 50%, var(--border)); border-style: solid; }
+.routine-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; align-items: baseline; padding: 2px 4px 8px; }
+.routine .item { margin-bottom: 8px; }
+.item.next { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.routine-list .rrow { display: flex; align-items: center; gap: 6px; }
+.routine-list .rrow label { flex: 1; min-width: 0; }
+.rmove { display: flex; gap: 4px; flex: none; }
+.rmove button { font: inherit; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; width: 30px; height: 30px; cursor: pointer; }
+#partSeg { grid-template-columns: repeat(2, 1fr); }
+#rPartSeg { grid-template-columns: repeat(2, 1fr); }

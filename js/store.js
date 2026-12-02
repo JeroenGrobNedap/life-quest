@@ -1,19 +1,17 @@
 // State storage: always saved on this device (localStorage), and synced to
 // Supabase when configured + signed in. Merging is per-item (newest wins),
 // so using two devices at the same time doesn't lose anything.
-import { CONFIG } from './config.js?v=10';
+import { CONFIG } from './config.js?v=11';
 
 const KEY = 'lifequest:v1';
 const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
 
+// Every list of items with an id (merged per item between devices)
+const LISTS = ['tasks', 'completions', 'goals', 'goalLogs', 'away', 'lowEnergy', 'routines', 'rewards', 'purchases', 'sessions', 'snoozes', 'dice'];
+
 const empty = () => ({
   version: 1,
-  tasks: [],
-  completions: [],
-  goals: [],
-  goalLogs: [],
-  away: [],
-  lowEnergy: [],
+  ...Object.fromEntries(LISTS.map(k => [k, []])),
   achievements: {},
   flags: {},
   settings: { celebrate: true, timezone: '', reminders: { daily: true, dailyTime: '09:00' }, updatedAt: '' },
@@ -37,12 +35,7 @@ function normalize(d) {
   const e = empty();
   return {
     ...e, ...d,
-    tasks: Array.isArray(d?.tasks) ? d.tasks : [],
-    completions: Array.isArray(d?.completions) ? d.completions : [],
-    goals: Array.isArray(d?.goals) ? d.goals : [],
-    goalLogs: Array.isArray(d?.goalLogs) ? d.goalLogs : [],
-    away: Array.isArray(d?.away) ? d.away : [],
-    lowEnergy: Array.isArray(d?.lowEnergy) ? d.lowEnergy : [],
+    ...Object.fromEntries(LISTS.map(k => [k, Array.isArray(d?.[k]) ? d[k] : []])),
     achievements: d?.achievements || {},
     flags: d?.flags || {},
     settings: {
@@ -85,12 +78,7 @@ export function merge(a, b) {
   return {
     ...b, ...a, // keep any fields a newer app version added
     version: 1,
-    tasks: mergeById(a.tasks, b.tasks),
-    completions: mergeById(a.completions, b.completions),
-    goals: mergeById(a.goals, b.goals),
-    goalLogs: mergeById(a.goalLogs, b.goalLogs),
-    away: mergeById(a.away, b.away),
-    lowEnergy: mergeById(a.lowEnergy, b.lowEnergy),
+    ...Object.fromEntries(LISTS.map(k => [k, mergeById(a[k], b[k])])),
     achievements: mergeEarliest(a.achievements, b.achievements),
     flags: mergeEarliest(a.flags, b.flags),
     settings: (b.settings.updatedAt || '') > (a.settings.updatedAt || '') ? b.settings : a.settings,
