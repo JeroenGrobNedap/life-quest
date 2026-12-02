@@ -531,3 +531,8 @@ body.has-timer main { padding-bottom: 170px; }
 .workout .wbody { flex: 1; min-width: 0; }
 .workout .wmin { font-weight: 700; color: var(--easy); white-space: nowrap; }
 #workoutForm .field { margin-top: 12px; }
+
+/* ---------- v18: period filter on Progress / Exercise ---------- */
+.period-bar { margin: 16px 0 10px; }
+.period-seg button { font-size: 13px; padding: 8px 4px; }
+.period-dates { margin-top: 6px; text-align: center; }

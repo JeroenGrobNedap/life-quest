@@ -4,12 +4,13 @@ import {
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
   liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions, liveGrand, grandProgress, grandBonus, EX_TYPES, liveWorkouts, workoutXP,
-} from './logic.js?v=17';
+  PERIODS, periodStats,
+} from './logic.js?v=18';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=17';
+} from './store.js?v=18';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -17,6 +18,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
 const VIEWS_LIST = ['today', 'tasks', 'goals', 'progress', 'achievements', 'settings'];
 
 let view = 'today';
+let period = 'week'; // Progress / Exercise filter; starts on This week
 try { const v = localStorage.getItem('lifequest:view'); if (VIEWS_LIST.includes(v)) view = v; } catch { /* ignore */ }
 let charts = [];
 let loginMessage = '';
@@ -36,14 +38,15 @@ function render() {
 
   charts.forEach(c => c.destroy());
   charts = [];
-  $('#view').innerHTML = VIEWS[view](s, stats, lv);
+  const ps = view === 'progress' || view === 'exercise' ? periodStats(s, stats, period) : null;
+  $('#view').innerHTML = VIEWS[view](s, stats, lv, ps);
   if (view === 'progress') {
-    drawCharts(stats);
+    drawCharts(ps);
     const sc = $('.heat-scroll');
     if (sc) sc.scrollLeft = sc.scrollWidth;
   }
   if (view === 'settings') renderPushCard();
-  if (view === 'exercise') drawExercise(stats);
+  if (view === 'exercise') drawExercise(ps);
 }
 
 function bar(pct) {
@@ -390,7 +393,7 @@ const VIEWS = {
   },
 
   // ---------------------------------------------------------------- Exercise
-  exercise(s, stats) {
+  exercise(s, stats, lv, p) {
     const t = today();
     const fmt = m => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}` : `${m}m`;
     const list = liveWorkouts(s).sort((a, b) => (b.date + (b.at || '')).localeCompare(a.date + (a.at || '')));
@@ -408,15 +411,16 @@ const VIEWS = {
       <span class="wbody"><b>${esc(w.label || 'Workout')}</b><br><span class="small">${fmtDate(w.date)}${w.taskTitle ? ` · ${esc(w.taskTitle)}` : ' · extra workout'}</span></span>
       <span class="wmin">${w.minutes ? fmt(w.minutes) : '–'}</span></button>`;
     return `
+      <button class="btn primary" data-action="log-workout" style="width:100%;margin:0 0 12px">+ Log a workout</button>
+      ${periodBar(p)}
       <div class="tiles">
-        <div class="tile"><b>${fmt(stats.exWeekMinutes)}</b><span>This week</span></div>
-        <div class="tile"><b>${stats.exWeekCount}</b><span>Workouts this week</span></div>
+        <div class="tile"><b>${fmt(p.exMinutes)}</b><span>Minutes</span></div>
+        <div class="tile"><b>${p.workouts}</b><span>Workouts</span></div>
         <div class="tile"><b>${stats.exWeekStreak}</b><span>Weeks in a row</span></div>
         <div class="tile"><b>${fmt(stats.exMinutes)}</b><span>All time</span></div>
       </div>
-      <button class="btn primary" data-action="log-workout" style="width:100%;margin:12px 0">+ Log a workout</button>
-      <section class="card"><h3>Minutes per week</h3><div class="chart-box"><canvas id="cEx"></canvas></div></section>
-      ${Object.keys(stats.exByType).length ? `<section class="card"><h3>By type</h3>${hbars(Object.entries(stats.exByType).sort((a, b) => b[1] - a[1]).map(([k, m]) => [esc(k), m]))}<p class="small" style="margin-bottom:0">Minutes, all time.</p></section>` : ''}
+      <section class="card"><h3>Minutes per ${p.unit}</h3><div class="chart-box"><canvas id="cEx"></canvas></div></section>
+      ${Object.keys(p.exByType).length ? `<section class="card"><h3>By type</h3>${hbars(Object.entries(p.exByType).sort((a, b) => b[1] - a[1]).map(([k, m]) => [esc(k), m]))}<p class="small" style="margin-bottom:0">Minutes.</p></section>` : ''}
       <section class="card"><h3>🏋️ Exercise tasks</h3>
         ${plannedRows || '<p class="small" style="margin:0">Turn on <b>🏋️ This is exercise</b> in a task (e.g. Gym on Monday and Thursday). It then shows here, and ticking it off lets you note what you did.</p>'}
       </section>
@@ -471,7 +475,8 @@ const VIEWS = {
   },
 
   // ---------------------------------------------------------------- Progress
-  progress(s, stats, lv) {
+  progress(s, stats, lv, p) {
+    const unit = { day: 'day', week: 'week', month: 'month' }[p.unit];
     return `
       <div class="recap-links">
         <button class="btn small" data-action="recap" data-week="${weekStart(today())}">📅 This week so far</button>
@@ -481,23 +486,29 @@ const VIEWS = {
         <div class="tile"><b>${lv.level}</b><span>Level</span></div>
         <div class="tile"><b>${stats.totalXP.toLocaleString()}</b><span>Total XP</span></div>
         <div class="tile"><b>${stats.streak}</b><span>Day streak</span></div>
-        <div class="tile"><b>${stats.taskCount}</b><span>Tasks done</span></div>
-        <div class="tile"><b>${stats.goalsCompleted}</b><span>Goals reached</span></div>
       </div>
+
+      ${periodBar(p)}
+      <div class="tiles">
+        <div class="tile"><b>${p.xp.toLocaleString()}</b><span>XP</span></div>
+        <div class="tile"><b>${p.tasks}</b><span>Tasks done</span></div>
+        <div class="tile"><b>${p.activeDays}</b><span>Active days</span></div>
+        <div class="tile"><b>${p.bestDay}</b><span>Best day (XP)</span></div>
+        <div class="tile"><b>${p.goals}</b><span>Goals reached</span></div>
+      </div>
+
+      <div class="chart-grid">
+        <section class="card"><h3>XP per ${unit}</h3><div class="chart-box"><canvas id="cXP"></canvas></div></section>
+        <section class="card"><h3>By difficulty</h3><div class="chart-box"><canvas id="cDiff"></canvas></div></section>
+      </div>
+
+      ${honestyCard(s, p)}
+      ${focusCard(stats, p)}
 
       <section class="card">
         <h3>Your year</h3>
         ${heatmap(stats)}
-      </section>
-
-      ${honestyCard(s, stats)}
-      ${focusCard(stats)}
-
-      <div class="chart-grid">
-        <section class="card"><h3>XP, last 30 days</h3><div class="chart-box"><canvas id="c30"></canvas></div></section>
-        <section class="card"><h3>By difficulty</h3><div class="chart-box"><canvas id="cDiff"></canvas></div></section>
-      </div>
-      <section class="card"><h3>XP per week</h3><div class="chart-box"><canvas id="cWeeks"></canvas></div></section>`;
+      </section>`;
   },
 
   // ---------------------------------------------------------------- Achievements
@@ -770,26 +781,32 @@ function buyReward(id, el) {
   toast(`${esc(r.icon || '🎁')} Enjoy <b>${esc(r.title)}</b>! You earned it.`, true);
 }
 
-function focusCard(stats) {
+function periodBar(p) {
+  return `<div class="period-bar">
+    <div class="seg period-seg">${PERIODS.map(x => `<button type="button" data-action="period" data-period="${x.id}" class="${x.id === p.key ? 'on' : ''}">${x.label}</button>`).join('')}</div>
+    <div class="small period-dates">${fmtDate(p.from)} – ${fmtDate(p.end || p.to)}</div>
+  </div>`;
+}
+
+function focusCard(stats, p) {
   if (!stats.focusSessions) return `<section class="card"><h3>⏱️ Focus time</h3>
     <p class="small" style="margin:0">Start a timer from a task's <b>⋯</b> menu: <i>Just 2 minutes</i> or a focus timer. Your minutes show up here.</p></section>`;
   const fmt = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
-  const top = Object.entries(stats.focusByTask).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const top = Object.entries(p.focusByTask).sort((a, b) => b[1] - a[1]).slice(0, 5);
   return `<section class="card">
     <h3>⏱️ Focus time</h3>
     <div class="tiles" style="margin-bottom:12px">
-      <div class="tile"><b>${fmt(stats.focusWeek)}</b><span>Last 7 days</span></div>
+      <div class="tile"><b>${fmt(p.focusMinutes)}</b><span>${esc(p.label)}</span></div>
+      <div class="tile"><b>${p.focusSessions}</b><span>Timers</span></div>
+      <div class="tile"><b>${p.quickStarts}</b><span>2-minute starts</span></div>
       <div class="tile"><b>${fmt(stats.focusMinutes)}</b><span>All time</span></div>
-      <div class="tile"><b>${stats.focusSessions}</b><span>Timers</span></div>
-      <div class="tile"><b>${stats.quickStarts}</b><span>2-minute starts</span></div>
     </div>
-    <h4 class="small">Where your focus went</h4>
-    ${hbars(top.map(([t, m]) => [esc(t), m]))}
-    <p class="small" style="margin-bottom:0">Minutes per task (all time).</p>
+    ${top.length ? `<h4 class="small">Where your focus went</h4>${hbars(top.map(([t, m]) => [esc(t), m]))}
+    <p class="small" style="margin-bottom:0">Minutes per task.</p>` : '<p class="small" style="margin:0">No timers in this period.</p>'}
   </section>`;
 }
 
-function honestyCard(s, stats) {
+function honestyCard(s, stats) { // stats = the period's numbers
   const reasons = Object.entries(stats.skipsByReason).sort((a, b) => b[1] - a[1])
     .map(([id, n]) => { const r = skipReason(s, id); return [`${esc(r.icon)} ${esc(r.label)}`, n]; });
   const tasks = Object.entries(stats.skipsByTask).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, n]) => [esc(t), n]);
@@ -806,7 +823,7 @@ function honestyCard(s, stats) {
     </div>
     ${reasons.length ? `<div class="section" style="margin-top:4px"><span>Why tasks were skipped</span></div>${hbars(reasons)}
       <div class="section"><span>Most skipped tasks</span></div>${hbars(tasks)}`
-      : '<p class="small" style="margin:0">No skips yet. When you tap ⋯ → "Couldn\'t do it", it shows up here.</p>'}
+      : '<p class="small" style="margin:0">No skips in this period. When you tap ⋯ → "Couldn\'t do it", it shows up here.</p>'}
     ${stats.snoozes ? `<div class="section"><span>Most snoozed tasks</span></div>${hbars(Object.entries(stats.snoozesByTask).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([t, n]) => [esc(t), n]))}` : ''}
   </section>`;
 }
@@ -852,7 +869,7 @@ function heatmap(stats) {
     </div>`;
 }
 
-function drawExercise(stats) {
+function drawExercise(p) {
   if (!window.Chart || !$('#cEx')) return;
   const css = getComputedStyle(document.documentElement);
   Chart.defaults.color = css.getPropertyValue('--muted').trim();
@@ -860,18 +877,25 @@ function drawExercise(stats) {
   charts.push(new Chart($('#cEx'), {
     type: 'bar',
     data: {
-      labels: stats.exWeeks.map(w => parseDate(w).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })),
-      datasets: [{ data: stats.exPerWeek, backgroundColor: css.getPropertyValue('--easy').trim(), borderRadius: 4 }],
+      labels: p.buckets.map(b => b.label),
+      datasets: [{ data: p.exSeries, backgroundColor: css.getPropertyValue('--easy').trim(), borderRadius: 4 }],
     },
     options: {
       maintainAspectRatio: false,
-      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `Week of ${i[0].label}`, label: i => `${i.raw} minutes` } } },
-      scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => bucketTitle(p, i[0].dataIndex), label: i => `${i.raw} minutes` } } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
     },
   }));
 }
 
-function drawCharts(stats) {
+function bucketTitle(p, i) {
+  const b = p.buckets[i];
+  if (b.week) return `Week of ${fmtDate(b.from)}`;
+  if (p.unit === 'month') return parseDate(b.from).toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+  return fmtDate(b.from);
+}
+
+function drawCharts(p) {
   if (!window.Chart) {
     document.querySelectorAll('.chart-box').forEach(b => { b.innerHTML = '<p class="small">Charts could not load (are you offline?).</p>'; });
     return;
@@ -881,30 +905,28 @@ function drawCharts(stats) {
   Chart.defaults.color = v('--muted');
   Chart.defaults.borderColor = v('--border');
   Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
-  const t = today();
 
-  const days = Array.from({ length: 30 }, (_, i) => addDays(t, i - 29));
-  charts.push(new Chart($('#c30'), {
+  charts.push(new Chart($('#cXP'), {
     type: 'bar',
     data: {
-      labels: days.map(d => parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })),
-      datasets: [{ data: days.map(d => stats.dailyXP[d] || 0), backgroundColor: v('--accent'), borderRadius: 4 }],
+      labels: p.buckets.map(b => b.label),
+      datasets: [{ data: p.xpSeries, backgroundColor: v('--accent'), borderRadius: 4 }],
     },
     options: {
       maintainAspectRatio: false,
-      plugins: { legend: { display: false } },
-      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => bucketTitle(p, i[0].dataIndex), label: i => `${i.raw} XP` } } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
     },
   }));
 
   const keys = Object.keys(DIFFICULTY);
-  const total = keys.reduce((n, k) => n + stats.byDiff[k], 0);
+  const total = keys.reduce((n, k) => n + p.byDiff[k], 0);
   charts.push(new Chart($('#cDiff'), {
     type: 'doughnut',
     data: {
       labels: keys.map(k => DIFFICULTY[k].label),
       datasets: [{
-        data: total ? keys.map(k => stats.byDiff[k]) : [1],
+        data: total ? keys.map(k => p.byDiff[k]) : [1],
         backgroundColor: total ? keys.map(k => DIFFICULTY[k].color) : [v('--surface-2')],
         borderColor: v('--surface'), borderWidth: 3,
       }],
@@ -912,25 +934,6 @@ function drawCharts(stats) {
     options: {
       maintainAspectRatio: false, cutout: '62%',
       plugins: { legend: { display: !!total, position: 'bottom', labels: { boxWidth: 10, padding: 12 } }, tooltip: { enabled: !!total } },
-    },
-  }));
-
-  const ws = weekStart(t);
-  const weeks = Array.from({ length: 12 }, (_, i) => addDays(ws, (i - 11) * 7));
-  const weekXP = weeks.map(w => Array.from({ length: 7 }, (_, i) => stats.dailyXP[addDays(w, i)] || 0).reduce((a, b) => a + b, 0));
-  charts.push(new Chart($('#cWeeks'), {
-    type: 'line',
-    data: {
-      labels: weeks.map(w => parseDate(w).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })),
-      datasets: [{
-        data: weekXP, borderColor: v('--accent'), backgroundColor: 'rgba(139,124,246,.15)',
-        fill: true, tension: .3, pointRadius: 3, pointBackgroundColor: v('--accent'),
-      }],
-    },
-    options: {
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => `Week of ${i[0].label}` } } },
-      scales: { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
     },
   }));
 }
@@ -2148,6 +2151,7 @@ document.addEventListener('click', e => {
     case 'add-reward-idea': update(x => { x.rewards = x.rewards || []; x.rewards.push({ id: uid(), icon: b.dataset.icon, title: b.dataset.title, cost: +b.dataset.cost, updatedAt: now() }); }); break;
     case 'new-grand': openGrandDialog(); break;
     case 'log-workout': openWorkout({}); break;
+    case 'period': period = b.dataset.period; render(); break;
     case 'edit-workout': openWorkout({ workout: liveWorkouts(st).find(w => w.id === b.dataset.workout) }); break;
     case 'edit-grand': openGrandDialog(liveGrand(st).find(g => g.id === b.dataset.grand)); break;
     case 'claim-grand': claimGrand(b.dataset.grand, b); break;

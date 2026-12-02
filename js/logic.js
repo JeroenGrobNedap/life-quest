@@ -635,3 +635,94 @@ export const ACHIEVEMENTS = [
   A('secret', 'weekend',       '🛡️', 'Weekend Warrior',       'Earn 150+ XP in one weekend',              150,   s => s.weekendMax, true),
   A('secret', 'newyear',       '🎆', 'Fresh Start',           'Complete a task on 1 January',             1,     s => s.newYear, true),
 ];
+
+// ---------- periods (Progress / Exercise filters) ----------
+export const PERIODS = [
+  { id: 'week', label: 'This week' }, { id: 'd30', label: '30 days' },
+  { id: 'd90', label: '90 days' }, { id: 'year', label: 'This year' },
+];
+const MONTH = d => parseDate(d).toLocaleDateString('en-GB', { month: 'short' });
+const DAYLBL = d => parseDate(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+export function periodRange(key, t = today()) {
+  if (key === 'd30') return { from: addDays(t, -29), to: t, unit: 'day' };
+  if (key === 'd90') return { from: addDays(t, -89), to: t, unit: 'week' };
+  if (key === 'year') return { from: t.slice(0, 4) + '-01-01', to: t, unit: 'month' };
+  const ws = weekStart(t);
+  return { from: ws, to: t, unit: 'day', end: addDays(ws, 6) }; // show the whole week, Mon–Sun
+}
+// Chart buckets for a period: [{ label, from, to }]
+function periodBuckets(r) {
+  const out = [];
+  if (r.unit === 'day') {
+    for (let d = r.from; d <= (r.end || r.to); d = addDays(d, 1)) {
+      out.push({ label: r.end ? parseDate(d).toLocaleDateString('en-GB', { weekday: 'short' }) : DAYLBL(d), from: d, to: d });
+    }
+  } else if (r.unit === 'week') {
+    for (let w = weekStart(r.from); w <= r.to; w = addDays(w, 7)) out.push({ label: DAYLBL(w), from: w, to: addDays(w, 6), week: true });
+  } else {
+    for (let m = r.from; m <= r.to;) {
+      const [y, mo] = m.split('-').map(Number);
+      const next = mo === 12 ? `${y + 1}-01-01` : `${y}-${String(mo + 1).padStart(2, '0')}-01`;
+      out.push({ label: MONTH(m), from: m, to: addDays(next, -1) });
+      m = next;
+    }
+  }
+  return out;
+}
+
+export function periodStats(s, stats, key, ix = buildIndex(s)) {
+  const r = periodRange(key);
+  const inR = d => d && d >= r.from && d <= r.to;
+  const live = liveCompletions(s).filter(c => inR(c.doneOn));
+  const did = live.filter(c => c.kind === 'done' || c.kind === 'partial');
+  const skips = live.filter(c => c.kind === 'skipped');
+  const byDiff = { easy: 0, medium: 0, hard: 0, impossible: 0, legendary: 0 };
+  for (const c of did) if (byDiff[c.difficulty] != null) byDiff[c.difficulty]++;
+  const xpDays = Object.keys(stats.dailyXP).filter(inR);
+  const skipsByReason = {}, skipsByTask = {};
+  for (const c of skips) {
+    const k = c.reason || 'letgo';
+    skipsByReason[k] = (skipsByReason[k] || 0) + 1;
+    const title = s.tasks.find(x => x.id === c.taskId)?.title || c.taskTitle || 'Task';
+    skipsByTask[title] = (skipsByTask[title] || 0) + 1;
+  }
+  const awaySet = new Set();
+  for (const a of ix.away) for (let d = a.from > r.from ? a.from : r.from; d <= a.to && d <= r.to; d = addDays(d, 1)) awaySet.add(d);
+  const snoozes = (s.snoozes || []).filter(x => !x.deleted && inR(x.date));
+  const sessions = (s.sessions || []).filter(x => !x.deleted && inR(x.date));
+  const focusByTask = {};
+  for (const x of sessions) focusByTask[x.taskTitle || '?'] = (focusByTask[x.taskTitle || '?'] || 0) + (x.minutes || 0);
+  const workouts = liveWorkouts(s).filter(x => inR(x.date));
+  const exByType = {};
+  for (const x of workouts) { const k = `${x.icon || '✨'} ${x.label || 'Workout'}`; exByType[k] = (exByType[k] || 0) + (x.minutes || 0); }
+  const buckets = periodBuckets(r);
+  const sumDays = (b, f) => { let n = 0; for (let d = b.from; d <= b.to; d = addDays(d, 1)) n += f(d); return n; };
+  return {
+    ...r, key, label: PERIODS.find(p => p.id === key)?.label || 'This week',
+    xp: xpDays.reduce((a, d) => a + stats.dailyXP[d], 0),
+    tasks: did.length,
+    activeDays: Object.keys(stats.dailyCount).filter(inR).length,
+    goals: liveGoals(s).filter(g => g.completedAt && inR(g.completedAt.slice(0, 10))).length,
+    bestDay: Math.max(0, ...xpDays.map(d => stats.dailyXP[d])),
+    byDiff,
+    honestSkips: skips.length,
+    freePasses: skips.filter(c => ix.free.has(c.id)).length,
+    partials: live.filter(c => c.kind === 'partial').length,
+    moves: live.filter(c => c.kind === 'moved').length,
+    awayDays: awaySet.size,
+    lowEnergyDays: [...ix.low].filter(inR).length,
+    snoozes: snoozes.length,
+    snoozesByTask: snoozes.reduce((m, x) => { m[x.taskTitle] = (m[x.taskTitle] || 0) + 1; return m; }, {}),
+    skipsByReason, skipsByTask,
+    focusMinutes: sessions.reduce((a, x) => a + (x.minutes || 0), 0),
+    focusSessions: sessions.length,
+    quickStarts: sessions.filter(x => x.startedWith === '2min').length,
+    focusByTask,
+    workouts: workouts.length,
+    exMinutes: workouts.reduce((a, x) => a + (x.minutes || 0), 0),
+    exByType,
+    buckets,
+    xpSeries: buckets.map(b => b.from > r.to ? null : sumDays(b, d => stats.dailyXP[d] || 0)),
+    exSeries: buckets.map(b => b.from > r.to ? null : workouts.filter(x => x.date >= b.from && x.date <= b.to).reduce((a, x) => a + (x.minutes || 0), 0)),
+  };
+}
