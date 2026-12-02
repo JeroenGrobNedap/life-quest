@@ -2,13 +2,13 @@ import {
   DIFFICULTY, WEEKDAYS, ACHIEVEMENTS, ACHIEVEMENT_GROUPS, GOAL_TYPES, today, addDays, daysBetween,
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
-  buildIndex, HONEST_XP, partialXP, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway,
-} from './logic.js?v=8';
+  buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway,
+} from './logic.js?v=9';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=8';
+} from './store.js?v=9';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -64,6 +64,11 @@ function statusText(s, it) {
   const c = it.comp;
   switch (it.status) {
     case 'partial': return '◐ Did part of it';
+    case 'done': {
+      if (!c?.version || c.version === 'normal') return '';
+      const v = c.version === 'easy' ? it.task.easier : it.task.harder;
+      return `${VERSIONS[c.version].icon} ${VERSIONS[c.version].label} version${v?.text ? `: ${esc(v.text)}` : ''}`;
+    }
     case 'skip-free':
     case 'skip': {
       const r = skipReason(s, c.reason);
@@ -76,9 +81,28 @@ function statusText(s, it) {
   }
 }
 
+// Extra buttons for the easier / harder version, or to upgrade a done one
+function versionButtons(it) {
+  const { task, date, comp, status } = it;
+  const vs = taskVersions(task);
+  if (vs.length < 2) return '';
+  let list = [];
+  if (!comp) list = vs.filter(v => v.key !== 'normal').map(v =>
+    `<button class="vbtn ${v.key}" data-action="complete" data-version="${v.key}" data-task="${task.id}" data-date="${date}">
+      ${VERSIONS[v.key].icon} ${esc(v.text)} <b>+${v.xp}</b></button>`);
+  else if (status === 'done') {
+    const cur = comp.xp || 0;
+    list = vs.filter(v => versionRank(v.key) > versionRank(comp.version) && v.xp > cur).map(v =>
+      `<button class="vbtn up ${v.key}" data-action="upgrade" data-version="${v.key}" data-task="${task.id}" data-comp="${comp.id}"
+        title="Did more after all? Upgrade to: ${esc(v.text)}">⬆ ${VERSIONS[v.key].icon} ${v.key === 'normal' ? 'Did the normal version' : esc(v.text)} <b>+${v.xp - cur}</b></button>`);
+  }
+  return list.length ? `<div class="versions">${list.join('')}</div>` : '';
+}
+
 function itemRow(s, it) {
   const { task, date, comp, status, movedFrom } = it;
-  const d = DIFFICULTY[task.difficulty];
+  const shownDiff = (status === 'done' && comp?.difficulty) || task.difficulty;
+  const d = DIFFICULTY[shownDiff] || DIFFICULTY[task.difficulty];
   const st = statusText(s, it);
   const when = movedFrom ? `Moved from ${fmtDate(movedFrom)}` : esc(scheduleLabel(task));
   const canMore = !comp;
@@ -87,8 +111,9 @@ function itemRow(s, it) {
       ${comp ? `data-comp="${comp.id}"` : ''} aria-label="${comp ? 'Undo' : 'Mark as done'}">${STATUS_ICON[status] || '✓'}</button>
     <div class="body">
       <div class="title">${esc(task.title)}</div>
-      <div class="meta"><span class="tag ${task.difficulty}">${d.label}</span> ${when}${bell(task)}</div>
+      <div class="meta"><span class="tag ${shownDiff}">${d.label}</span> ${when}${bell(task)}</div>
       ${st ? `<div class="status-line">${st}</div>` : ''}
+      ${versionButtons(it)}
     </div>
     <div class="xp">${comp ? (comp.xp ? `+${comp.xp} XP` : '') : `+${d.xp} XP`}</div>
     ${canMore ? `<button class="more" data-action="more" data-task="${task.id}" data-date="${date}" aria-label="More options: part done, move, couldn't do it">⋯</button>` : ''}
@@ -209,7 +234,7 @@ const VIEWS = {
     const row = x => `<button class="item" data-action="edit-task" data-task="${x.id}">
       <div class="body">
         <div class="title">${esc(x.title)}</div>
-        <div class="meta"><span class="tag ${x.difficulty}">${DIFFICULTY[x.difficulty].label}</span> ${esc(scheduleLabel(x))}${bell(x)}</div>
+        <div class="meta"><span class="tag ${x.difficulty}">${DIFFICULTY[x.difficulty].label}</span> ${esc(scheduleLabel(x))}${bell(x)}${x.easier?.text ? ' · 🪶' : ''}${x.harder?.text ? ' · 💪' : ''}</div>
       </div>
       <div class="xp">+${DIFFICULTY[x.difficulty].xp}</div><span class="chev">›</span>
     </button>`;
@@ -437,6 +462,7 @@ const VIEWS = {
         <h3>How XP works</h3>
         <div class="small">
           ${Object.values(DIFFICULTY).map(d => `${d.label}: <b>${d.xp} XP</b>`).join(' · ')}<br>
+          Tasks can have a 🪶 easier and a 💪 harder version, each with its own XP. Did more later? Tap ⬆ to upgrade.<br>
           Reaching a goal gives 5× bonus XP (e.g. a Hard goal = 250 XP).<br>
           Each level needs a bit more XP than the one before (100, 150, 200…).<br>
           Missed tasks go to the backlog. Doing them still gives full XP, or you can let them go.
@@ -641,8 +667,27 @@ function record(task, date, kind, extra = {}, el) {
   if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
 }
 
-function complete(task, date, fromBacklog, el) {
-  record(task, date, 'done', { xp: DIFFICULTY[task.difficulty].xp, fromBacklog }, el);
+function complete(task, date, fromBacklog, el, versionKey = 'normal') {
+  const v = taskVersions(task).find(x => x.key === versionKey) || taskVersions(task).find(x => x.key === 'normal');
+  const extra = { xp: v.xp, fromBacklog };
+  if (v.key !== 'normal') Object.assign(extra, { version: v.key, difficulty: v.difficulty });
+  record(task, date, 'done', extra, el);
+}
+
+// Did more after all: switch a done check-off to a bigger version and add the XP difference
+function upgrade(task, compId, versionKey, el) {
+  const c = getState().completions.find(x => x.id === compId);
+  const v = taskVersions(task).find(x => x.key === versionKey);
+  if (!c || !v) return;
+  const gain = v.xp - (c.xp || 0);
+  const before = computeStats(getState()).level;
+  update(s => {
+    const x = s.completions.find(y => y.id === compId);
+    Object.assign(x, { version: v.key, difficulty: v.difficulty, xp: v.xp, updatedAt: now() });
+  });
+  if (gain > 0) celebrate(el?.getBoundingClientRect(), gain, false);
+  const after = computeStats(getState()).level;
+  if (after > before) toast(`🎉 <b>Level up!</b> You're now level ${after}.`, true);
 }
 
 function undo(compId) {
@@ -822,12 +867,16 @@ function celebrate(rect, xp, small = false) {
 // ======================================================================
 const dialog = $('#taskDialog');
 const form = $('#taskForm');
-let editing = null, fType = 'daily', fDays = new Set(), fDiff = 'easy';
+let editing = null, fType = 'daily', fDays = new Set(), fDiff = 'easy', fEasyDiff = 'easy', fHardDiff = 'hard';
 
 $('#dayChips').innerHTML = WEEKDAYS.map(w => `<button type="button" data-day="${w.d}" title="${w.long}">${w.short}</button>`).join('');
-const diffButtons = mult => Object.entries(DIFFICULTY).map(([k, d]) =>
-  `<button type="button" data-diff="${k}">${d.label}<small>${d.xp * mult} XP</small></button>`).join('');
+const diffButtons = (mult, attr = 'diff') => Object.entries(DIFFICULTY).map(([k, d]) =>
+  `<button type="button" data-${attr}="${k}">${d.label}<small>${d.xp * mult} XP</small></button>`).join('');
 $('#diffSeg').innerHTML = diffButtons(1);
+$('#easierSeg').innerHTML = diffButtons(1, 'ediff');
+$('#harderSeg').innerHTML = diffButtons(1, 'hdiff');
+const DIFF_KEYS = Object.keys(DIFFICULTY);
+const stepDiff = (k, n) => DIFF_KEYS[Math.min(DIFF_KEYS.length - 1, Math.max(0, DIFF_KEYS.indexOf(k) + n))];
 
 function openTaskDialog(task) {
   editing = task || null;
@@ -840,6 +889,11 @@ function openTaskDialog(task) {
   form.elements.dayOfMonth.value = task?.dayOfMonth || new Date().getDate();
   form.elements.dueDate.value = task?.dueDate || '';
   form.elements.reminderTime.value = task?.reminderTime || '';
+  form.elements.easierText.value = task?.easier?.text || '';
+  form.elements.harderText.value = task?.harder?.text || '';
+  fEasyDiff = task?.easier?.difficulty || stepDiff(fDiff, -1);
+  fHardDiff = task?.harder?.difficulty || stepDiff(fDiff, 1);
+  $('#versionsBox').open = !!(task?.easier?.text || task?.harder?.text);
   $('#deleteTaskBtn').hidden = !task;
   syncForm();
   dialog.showModal();
@@ -851,6 +905,8 @@ function syncForm() {
   form.querySelectorAll('.when').forEach(el => el.classList.toggle('show', el.dataset.when === fType));
   form.querySelectorAll('#dayChips button').forEach(b => b.classList.toggle('on', fDays.has(+b.dataset.day)));
   form.querySelectorAll('#diffSeg button').forEach(b => b.classList.toggle('on', b.dataset.diff === fDiff));
+  form.querySelectorAll('#easierSeg button').forEach(b => b.classList.toggle('on', b.dataset.ediff === fEasyDiff));
+  form.querySelectorAll('#harderSeg button').forEach(b => b.classList.toggle('on', b.dataset.hdiff === fHardDiff));
 }
 
 form.addEventListener('click', e => {
@@ -862,6 +918,8 @@ form.addEventListener('click', e => {
     fDays.has(d) ? fDays.delete(d) : fDays.add(d);
     syncForm();
   } else if (b.dataset.diff) { fDiff = b.dataset.diff; syncForm(); }
+  else if (b.dataset.ediff) { fEasyDiff = b.dataset.ediff; syncForm(); }
+  else if (b.dataset.hdiff) { fHardDiff = b.dataset.hdiff; syncForm(); }
 });
 
 $('#cancelTaskBtn').addEventListener('click', () => dialog.close());
@@ -891,6 +949,8 @@ form.addEventListener('submit', e => {
     dayOfMonth: fType === 'monthly' ? dom : null,
     dueDate: fType === 'once' ? (form.elements.dueDate.value || null) : null,
     reminderTime: form.elements.reminderTime.value || null,
+    easier: form.elements.easierText.value.trim() ? { text: form.elements.easierText.value.trim(), difficulty: fEasyDiff } : null,
+    harder: form.elements.harderText.value.trim() ? { text: form.elements.harderText.value.trim(), difficulty: fHardDiff } : null,
   };
   update(s => {
     if (editing) {
@@ -1087,7 +1147,8 @@ document.addEventListener('click', e => {
   const goal = (st.goals || []).find(g => g.id === b.dataset.goal);
   switch (b.dataset.action) {
     case 'go': go(b.dataset.view); break;
-    case 'complete': complete(task, b.dataset.date, false, b); break;
+    case 'complete': complete(task, b.dataset.date, false, b, b.dataset.version); break;
+    case 'upgrade': upgrade(task, b.dataset.comp, b.dataset.version, b); break;
     case 'complete-backlog': complete(task, b.dataset.date, true, b); break;
     case 'undo': undo(b.dataset.comp); break;
     case 'more': openSheet(task, b.dataset.date, !!b.dataset.backlog); break;

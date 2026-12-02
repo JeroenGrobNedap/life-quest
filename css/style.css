@@ -419,3 +419,17 @@ input[type=time] {
 
 /* keep the last row clear of the round + button */
 main { padding-bottom: 76px; }
+
+/* ---------- v9: easier / harder versions ---------- */
+.versions-box { border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+.versions-box summary { cursor: pointer; font-weight: 600; }
+.versions-box[open] summary { margin-bottom: 6px; }
+.versions-box .field { margin-top: 10px; }
+.versions-box .diff { margin-top: 6px; }
+.versions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.vbtn { font: inherit; font-size: .78rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 999px; padding: 4px 10px; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+.vbtn b { color: var(--accent); margin-left: 2px; }
+.vbtn.hard { border-color: color-mix(in srgb, var(--hard, #fb923c) 55%, var(--border)); }
+.vbtn.easy { border-color: color-mix(in srgb, var(--easy, #4ade80) 45%, var(--border)); }
+.vbtn:hover { background: var(--surface); }

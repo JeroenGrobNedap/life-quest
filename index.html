@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=8">
+  <link rel="stylesheet" href="css/style.css?v=9">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -73,6 +73,21 @@
         <span>Difficulty</span>
         <div class="diff" id="diffSeg"></div>
       </div>
+
+      <details class="field versions-box" id="versionsBox">
+        <summary>🪶 💪 Easier / harder version <em>(optional)</em></summary>
+        <small>For days with less or more energy. The name above is the normal version. Leave a text empty to not use that version.</small>
+        <label class="field">
+          <span>🪶 Easier version</span>
+          <input name="easierText" maxlength="80" placeholder="e.g. Only the living room" autocomplete="off">
+        </label>
+        <div class="diff" id="easierSeg"></div>
+        <label class="field">
+          <span>💪 Harder version</span>
+          <input name="harderText" maxlength="80" placeholder="e.g. The whole house, including stairs" autocomplete="off">
+        </label>
+        <div class="diff" id="harderSeg"></div>
+      </details>
 
       <label class="field">
         <span>🔔 Reminder <em>(optional)</em></span>
@@ -196,6 +211,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=8"></script>
+  <script type="module" src="js/app.js?v=9"></script>
 </body>
 </html>

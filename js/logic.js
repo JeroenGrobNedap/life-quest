@@ -13,6 +13,23 @@ export const DIFFICULTY = {
   impossible: { label: 'Impossible', xp: 100, color: '#f87171' },
 };
 export const HONEST_XP = 5;
+// Optional easier / harder versions of a task. The task's own name and difficulty
+// are the normal version; t.easier / t.harder are { text, difficulty } or null.
+export const VERSIONS = {
+  easy:   { icon: '🪶', label: 'Easier' },
+  normal: { icon: '✓',  label: 'Normal' },
+  hard:   { icon: '💪', label: 'Harder' },
+};
+const VERSION_ORDER = ['easy', 'normal', 'hard'];
+export function taskVersions(t) {
+  const out = [];
+  if (t.easier?.text) out.push({ key: 'easy', text: t.easier.text, difficulty: t.easier.difficulty });
+  out.push({ key: 'normal', text: t.title, difficulty: t.difficulty });
+  if (t.harder?.text) out.push({ key: 'hard', text: t.harder.text, difficulty: t.harder.difficulty });
+  return out.map(v => ({ ...v, xp: DIFFICULTY[v.difficulty]?.xp || 10 }));
+}
+export const versionRank = key => VERSION_ORDER.indexOf(key || 'normal');
+
 export const partialXP = diff => Math.round((DIFFICULTY[diff]?.xp || 10) / 2);
 export const GOAL_XP_MULTIPLIER = 5;
 export const goalReward = g => (DIFFICULTY[g.difficulty]?.xp || 10) * GOAL_XP_MULTIPLIER;
@@ -432,6 +449,8 @@ export function computeStats(s, ix = buildIndex(s)) {
     honestSkips: skips.length,
     freePasses: skips.filter(c => ix.free.has(c.id)).length,
     partials: live.filter(c => c.kind === 'partial').length,
+    easierDone: live.filter(c => c.kind === 'done' && c.version === 'easy').length,
+    harderDone: live.filter(c => c.kind === 'done' && c.version === 'hard').length,
     moves: live.filter(c => c.kind === 'moved').length,
     skipsByReason, skipsByTask, awayDays,
     awayPlanned: ix.away.length,
@@ -486,6 +505,7 @@ export const ACHIEVEMENTS = [
   A('gentle', 'honest1',       '🤝', 'Honest Player',         'Mark a task as "couldn\'t do it"',         1,     s => s.honestSkips),
   A('gentle', 'honest25',      '🪞', 'Radical Honesty',       'Log 25 honest skips',                      25,    s => s.honestSkips),
   A('gentle', 'partial5',      '◐',  'Better Than Nothing',   'Do part of a task 5 times',                5,     s => s.partials),
+  A('gentle', 'easier5',       '🪶', 'Small Steps Count',     'Do the easier version of a task 5 times',  5,     s => s.easierDone),
   A('gentle', 'rest',          '🔋', 'Listening to Yourself', 'Take a low-energy day',                    1,     s => s.lowEnergyDays),
   A('gentle', 'holiday',       '🏖️', 'Well Rested',           'Plan time away or a holiday',              1,     s => s.awayPlanned),
   A('gentle', 'cleanslate',    '🧼', 'Clean Slate',           'Empty your whole backlog',                 1,     s => s.cleanSlate),
@@ -494,6 +514,8 @@ export const ACHIEVEMENTS = [
   A('gentle', 'show30',        '🌻', 'Regular',               'Do something on 30 different days',        30,    s => s.activeDays),
   A('gentle', 'show100',       '🌳', 'Deep Roots',            'Do something on 100 different days',       100,   s => s.activeDays),
 
+  A('habits', 'harder1',       '💪', 'Extra Mile',            'Do the harder version of a task',          1,     s => s.harderDone),
+  A('habits', 'harder25',      '🏔️', 'Going Beyond',          'Do the harder version 25 times',           25,    s => s.harderDone),
   A('habits', 'early',         '🐦', 'Early Bird',            'Complete a task before 9:00',              1,     s => s.early),
   A('habits', 'owl',           '🦉', 'Night Owl',             'Complete a task after 22:00',              1,     s => s.owl),
   A('habits', 'habit10',       '🔁', 'Habit Forming',         'Complete the same task 10 times',          10,    s => s.maxPerTask),
