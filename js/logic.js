@@ -371,6 +371,20 @@ export function goalProgress(s, g, ds, dailyXP, ix = buildIndex(s)) {
   return { value, target, pct, status, text, sub };
 }
 
+// ---------- focus timer ----------
+function focusStats(s) {
+  const list = (s.sessions || []).filter(x => !x.deleted);
+  const weekFrom = addDays(today(), -6);
+  const byTask = {};
+  let total = 0, week = 0;
+  for (const x of list) {
+    total += x.minutes || 0;
+    if (x.date >= weekFrom) week += x.minutes || 0;
+    byTask[x.taskTitle || '?'] = (byTask[x.taskTitle || '?'] || 0) + (x.minutes || 0);
+  }
+  return { focusMinutes: total, focusWeek: week, focusByTask: byTask, focusSessions: list.length, quickStarts: list.filter(x => x.startedWith === '2min').length };
+}
+
 // ---------- stats ----------
 export function computeStats(s, ix = buildIndex(s)) {
   const live = liveCompletions(s);
@@ -462,6 +476,7 @@ export function computeStats(s, ix = buildIndex(s)) {
     comebacks,
     letGo: skips.filter(c => c.fromBacklog).length,
     honestSkips: skips.length,
+    ...focusStats(s),
     freePasses: skips.filter(c => ix.free.has(c.id)).length,
     partials: live.filter(c => c.kind === 'partial').length,
     easierDone: live.filter(c => c.kind === 'done' && c.version === 'easy').length,
@@ -532,6 +547,8 @@ export const ACHIEVEMENTS = [
 
   A('habits', 'routine1',      '🔁', 'In the Flow',           'Finish a whole routine',                   1,     s => s.routinesDone),
   A('habits', 'routine30',     '⚙️', 'Well-Oiled Machine',    'Finish a whole routine 30 times',          30,    s => s.routinesDone),
+  A('habits', 'start5',        '⏱️', 'Just Start',            'Use the 2-minute start 5 times',           5,     s => s.quickStarts),
+  A('habits', 'focus300',      '🧘', 'Deep Focus',            'Spend 5 hours in focus timers',            300,   s => s.focusMinutes),
   A('habits', 'harder1',       '💪', 'Extra Mile',            'Do the harder version of a task',          1,     s => s.harderDone),
   A('habits', 'harder25',      '🏔️', 'Going Beyond',          'Do the harder version 25 times',           25,    s => s.harderDone),
   A('habits', 'early',         '🐦', 'Early Bird',            'Complete a task before 9:00',              1,     s => s.early),

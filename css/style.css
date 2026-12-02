@@ -450,3 +450,27 @@ main { padding-bottom: 76px; }
 .rmove button { font: inherit; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; width: 30px; height: 30px; cursor: pointer; }
 #partSeg { grid-template-columns: repeat(2, 1fr); }
 #rPartSeg { grid-template-columns: repeat(2, 1fr); }
+
+/* ---------- v12: timers & what now ---------- */
+.sheet-start { margin: 14px 0 0; display: grid; gap: 8px; }
+.sheet-btn.start span { color: var(--accent); }
+.focus-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; font-size: .9rem; }
+.focus-row > span:first-child { margin-right: 4px; }
+.focus-row button { font: inherit; font-weight: 600; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 10px; min-width: 44px; padding: 7px 10px; cursor: pointer; }
+.focus-row button:hover { border-color: var(--accent); }
+.timer-bar { position: fixed; z-index: 20; left: 12px; right: 84px; bottom: calc(80px + env(safe-area-inset-bottom)); max-width: 620px; margin: 0 auto;
+  display: flex; align-items: center; gap: 10px; background: var(--surface-2); border: 1px solid var(--accent); border-radius: var(--radius);
+  padding: 10px 12px; box-shadow: 0 8px 30px rgba(0,0,0,.45); }
+.timer-bar[hidden] { display: none; }
+.timer-bar .tb-icon { font-size: 1.3rem; }
+.timer-bar .tb-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.timer-bar .tb-text b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timer-bar .tb-time { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 1.25rem; color: var(--accent); }
+.timer-bar.ended { flex-direction: column; align-items: stretch; right: 12px; }
+.tb-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+body.has-timer main { padding-bottom: 170px; }
+.energy-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 4px; }
+.pick-card { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; margin: 10px 0; }
+.pick-title { font-size: 1.2rem; font-weight: 700; margin: 4px 0; overflow-wrap: anywhere; }
+.pick-card .meta { margin-top: 8px; display: flex; gap: 8px; align-items: center; }
+.pick-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

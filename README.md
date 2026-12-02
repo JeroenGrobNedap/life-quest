@@ -8,8 +8,9 @@ Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you le
 - **Honest skips:** tap ⋯ → *couldn't do it* with a reason (+5 XP). Your first skip each day is a free pass that doesn't break streaks. Also *did part of it* (half XP), *move to tomorrow*, *low-energy day* and *time away / holiday*.
 - **Easier / harder versions:** give a task a 🪶 easier and a 💪 harder version with their own XP, and upgrade later if you did more
 - **Parts of the day & routines:** Morning / Afternoon / Evening sections, and routines that group separate tasks with a small bonus
+- **Getting started:** "Just 2 minutes" start, focus timers (5–45 min) with minutes on Progress, and a "What now?" picker that suggests a task for your energy
 - **Goals:** count goals, streak goals and completion % goals, with 5× bonus XP when you reach them
-- **Achievements:** 47 in six groups, including gentle/comeback ones and secret ones
+- **Achievements:** 49 in six groups, including gentle/comeback ones and secret ones
 - **Reminders:** push notifications per task and a daily check-in (Supabase Edge Function + cron)
 - **Sync:** optional Supabase login so every device shares the same data
 - **Dark mode,** works on phone and desktop, with no build step

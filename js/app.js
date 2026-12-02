@@ -3,13 +3,13 @@ import {
   weekStart, fmtDate, parseDate, isScheduled, scheduleLabel, liveTasks, liveGoals, todayItems,
   anytimeItems, backlogItems, computeStats, levelInfo, goalProgress, goalReward,
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
-  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf,
-} from './logic.js?v=11';
+  liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor,
+} from './logic.js?v=12';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=11';
+} from './store.js?v=12';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -267,6 +267,7 @@ const VIEWS = {
         </div>
         ${levelBar(lv)}
         ${!holiday ? `<div class="hero-actions">
+          ${openCount || back.length || any.some(i => !i.comp) ? `<button class="btn small primary" data-action="what-now">🧭 What now?</button>` : ''}
           <button class="btn small ${low ? 'primary' : 'ghost'}" data-action="low-energy" aria-pressed="${low}">🔋 ${low ? 'Low-energy day: on' : 'Low-energy day'}</button>
         </div>` : ''}
       </section>
@@ -436,6 +437,7 @@ const VIEWS = {
       </section>
 
       ${honestyCard(s, stats)}
+      ${focusCard(stats)}
 
       <div class="chart-grid">
         <section class="card"><h3>XP, last 30 days</h3><div class="chart-box"><canvas id="c30"></canvas></div></section>
@@ -610,6 +612,25 @@ function hbars(entries) {
   const max = Math.max(1, ...entries.map(e => e[1]));
   return `<div class="hbars">${entries.map(([label, n]) =>
     `<div class="hbar"><span>${label}</span>${bar(n / max)}<b>${n}</b></div>`).join('')}</div>`;
+}
+
+function focusCard(stats) {
+  if (!stats.focusSessions) return `<section class="card"><h3>⏱️ Focus time</h3>
+    <p class="small" style="margin:0">Start a timer from a task's <b>⋯</b> menu: <i>Just 2 minutes</i> or a focus timer. Your minutes show up here.</p></section>`;
+  const fmt = m => m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+  const top = Object.entries(stats.focusByTask).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return `<section class="card">
+    <h3>⏱️ Focus time</h3>
+    <div class="tiles" style="margin-bottom:12px">
+      <div class="tile"><b>${fmt(stats.focusWeek)}</b><span>Last 7 days</span></div>
+      <div class="tile"><b>${fmt(stats.focusMinutes)}</b><span>All time</span></div>
+      <div class="tile"><b>${stats.focusSessions}</b><span>Timers</span></div>
+      <div class="tile"><b>${stats.quickStarts}</b><span>2-minute starts</span></div>
+    </div>
+    <h4 class="small">Where your focus went</h4>
+    ${hbars(top.map(([t, m]) => [esc(t), m]))}
+    <p class="small" style="margin-bottom:0">Minutes per task (all time).</p>
+  </section>`;
 }
 
 function honestyCard(s, stats) {
@@ -866,7 +887,9 @@ sheet.addEventListener('click', e => {
     skipWith(b.dataset.reason);
     return;
   }
+  if (b.dataset.focus) { sheet.close(); startTimer(task, date, !!backlog, 'focus', +b.dataset.focus); return; }
   switch (b.dataset.sheet) {
+    case 't2': sheet.close(); startTimer(task, date, !!backlog, '2min', 2); return;
     case 'partial': sheet.close(); record(task, date, 'partial', { xp: partialXP(task.difficulty), fromBacklog: !!backlog }, b); break;
     case 'move': sheet.close(); moveToTomorrow(task, date); break;
     case 'other-save': skipWith('other', $('#sheetNote').value.trim()); break;
@@ -1235,6 +1258,223 @@ aForm.addEventListener('submit', e => {
 });
 
 // ======================================================================
+// Timers: "just 2 minutes" and focus timer
+// ======================================================================
+const TIMER_KEY = 'lifequest:timer';
+let timer = null, audio = null;
+try { timer = JSON.parse(localStorage.getItem(TIMER_KEY) || 'null'); } catch { timer = null; }
+const saveTimer = () => { try { timer ? localStorage.setItem(TIMER_KEY, JSON.stringify(timer)) : localStorage.removeItem(TIMER_KEY); } catch { /* ignore */ } };
+
+function startTimer(task, date, backlog, mode, minutes, version) {
+  if (timer && !confirm(`A timer for "${timer.title}" is still running. Stop it and start this one?`)) return;
+  if (timer) logSession();
+  try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch { audio = null; }
+  const t = Date.now();
+  timer = { taskId: task.id, title: task.title, date, backlog, version: version || null, mode, start: t, end: t + minutes * 60000, ended: false };
+  saveTimer();
+  renderTimer();
+  toast(mode === '2min' ? '⏱️ Just 2 minutes. You can stop after that.' : `🎯 Focus for ${minutes} minutes`);
+}
+
+function chime() {
+  try { navigator.vibrate?.([120, 80, 120]); } catch { /* ignore */ }
+  if (!audio) return;
+  const t0 = audio.currentTime;
+  [659.25, 880].forEach((f, i) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0, t0 + i * 0.35);
+    g.gain.linearRampToValueAtTime(0.18, t0 + i * 0.35 + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + i * 0.35 + 1.2);
+    o.connect(g).connect(audio.destination);
+    o.start(t0 + i * 0.35); o.stop(t0 + i * 0.35 + 1.3);
+  });
+}
+
+async function notifyLocal(title, body) {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try { const reg = await navigator.serviceWorker?.getRegistration(); reg ? reg.showNotification(title, { body, tag: 'timer' }) : new Notification(title, { body }); } catch { /* ignore */ }
+}
+
+// Save the minutes spent (once per timer)
+function logSession() {
+  if (!timer) return;
+  const minutes = Math.max(1, Math.round((Math.min(Date.now(), timer.ended ? timer.endedAt || Date.now() : Date.now()) - timer.start) / 60000));
+  const t = timer;
+  update(s => {
+    s.sessions = s.sessions || [];
+    s.sessions.push({ id: uid(), taskId: t.taskId, taskTitle: t.title, date: today(), minutes, startedWith: t.firstMode || t.mode, at: now(), updatedAt: now() });
+  });
+}
+
+function timerEnd() {
+  if (!timer || timer.ended) return;
+  timer.ended = true; timer.endedAt = Date.now();
+  saveTimer();
+  chime();
+  notifyLocal(timer.mode === '2min' ? '⏱️ 2 minutes done!' : '🎯 Focus time is up', `${timer.title}: how did it go?`);
+  renderTimer();
+}
+
+const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+function renderTimer() {
+  const bar = $('#timerBar');
+  document.body.classList.toggle('has-timer', !!timer);
+  if (!timer) { bar.hidden = true; bar.innerHTML = ''; return; }
+  bar.hidden = false;
+  const left = timer.end - Date.now();
+  if (!timer.ended && left > 0) {
+    bar.className = 'timer-bar';
+    bar.innerHTML = `<span class="tb-icon">${timer.mode === '2min' ? '⏱️' : '🎯'}</span>
+      <span class="tb-text"><b>${esc(timer.title)}</b><span class="small">${timer.mode === '2min' ? 'Just starting' : 'Focus'}</span></span>
+      <span class="tb-time">${mmss(left)}</span>
+      <button class="btn small ghost" data-timer="stop">Stop</button>`;
+    return;
+  }
+  bar.className = 'timer-bar ended';
+  const two = timer.mode === '2min' && !timer.firstMode;
+  bar.innerHTML = `<div class="tb-q">${two ? '⏱️ <b>2 minutes done!</b> Want to keep going?' : `🎯 <b>${esc(timer.title)}</b>: how did it go?`}</div>
+    <div class="tb-actions">
+      <button class="btn small primary" data-timer="done">✓ Done</button>
+      ${two
+        ? `<span class="small">Keep going:</span><button class="btn small" data-timer="more" data-min="5">5</button><button class="btn small" data-timer="more" data-min="15">15</button><button class="btn small" data-timer="more" data-min="25">25 min</button>
+           <button class="btn small ghost" data-timer="part">Stop here (part done)</button>`
+        : `<button class="btn small" data-timer="more" data-min="5">+5 min</button>
+           <button class="btn small ghost" data-timer="part">◐ Part done</button>
+           <button class="btn small ghost" data-timer="notyet">Not yet</button>`}
+    </div>`;
+}
+
+$('#timerBar').addEventListener('click', e => {
+  const b = e.target.closest('[data-timer]');
+  if (!b || !timer) return;
+  const s = getState();
+  const task = s.tasks.find(t => t.id === timer.taskId);
+  const handled = task && compFor(buildIndex(s), task, timer.date);
+  const finish = () => { logSession(); timer = null; saveTimer(); renderTimer(); };
+  switch (b.dataset.timer) {
+    case 'stop': timer.end = Date.now(); timerEnd(); break;
+    case 'more':
+      if (timer.mode === '2min') { timer.firstMode = '2min'; timer.mode = 'focus'; }
+      timer.ended = false; timer.end = Date.now() + +b.dataset.min * 60000;
+      saveTimer(); renderTimer(); break;
+    case 'done': { const t = timer; finish(); if (task && !handled) complete(task, t.date, t.backlog, b, t.version || undefined); break; }
+    case 'part': { const t = timer; finish(); if (task && !handled) record(task, t.date, 'partial', { xp: partialXP(task.difficulty), fromBacklog: t.backlog }, b); else toast('Time saved ⏱️'); break; }
+    case 'notyet': finish(); toast('⏱️ Time saved. Every minute counts.'); break;
+  }
+});
+
+setInterval(() => {
+  if (!timer || timer.ended) return;
+  if (Date.now() >= timer.end) timerEnd(); else { const el = $('#timerBar .tb-time'); if (el) el.textContent = mmss(timer.end - Date.now()); }
+}, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && timer && !timer.ended && Date.now() >= timer.end) timerEnd(); });
+
+// ======================================================================
+// "What now?" picker
+// ======================================================================
+const picker = $('#pickDialog');
+let pickEnergy = null, lastPick = null, pickNow = null, pickOnly = false;
+
+function openPicker() { pickEnergy = null; lastPick = null; renderPicker(); picker.showModal(); }
+
+function pickCandidates() {
+  const s = getState(), t = today(), ix = buildIndex(s);
+  const items = todayItems(s, t, ix).filter(i => i.status === 'open');
+  // In a routine, only suggest the next task in its order
+  const skip = new Set();
+  for (const r of liveRoutines(s)) {
+    const mine = items.filter(i => (r.taskIds || []).includes(i.task.id))
+      .sort((a, b) => r.taskIds.indexOf(a.task.id) - r.taskIds.indexOf(b.task.id));
+    mine.slice(1).forEach(i => skip.add(i));
+  }
+  const list = items.filter(i => !skip.has(i)).map(i => ({ ...i, backlog: false }));
+  anytimeItems(s, t, ix).filter(i => !i.comp).forEach(i => list.push({ ...i, backlog: false }));
+  backlogItems(s, t, ix).forEach(i => list.push({ task: i.task, date: i.date, backlog: true }));
+  return list;
+}
+
+function chooseVersion(task, energy, date) {
+  const vs = taskVersions(task);
+  const has = k => vs.find(v => v.key === k);
+  if (energy === 'low' && has('easy')) return has('easy');
+  if (energy === 'lots' && has('hard')) return has('hard');
+  if (isLowEnergy(getState(), date) && lowEnergyVersion(task)) return has('easy');
+  return has('normal');
+}
+
+function weight(c, v, energy) {
+  const x = v.xp;
+  let w = 1;
+  if (energy === 'low') w *= x <= 10 ? 4 : x <= 25 ? 2 : x <= 50 ? 0.4 : 0.1;
+  if (energy === 'ok') w *= x >= 100 ? 0.5 : 1;
+  if (energy === 'lots') w *= x >= 50 ? 3 : 1;
+  const part = c.task.dayPart || routineOf(getState(), c.task.id)?.dayPart;
+  if (part) w *= part === currentDayPart() ? 2.5 : 0.5;
+  if (c.backlog) w *= 0.6;
+  return w;
+}
+
+function pickOne() {
+  let list = pickCandidates().map(c => ({ c, v: chooseVersion(c.task, pickEnergy, c.date) }));
+  // Low energy: leave out the big ones (unless that's all there is)
+  if (pickEnergy === 'low' && list.some(x => x.v.xp <= 25)) list = list.filter(x => x.v.xp <= 25);
+  pickOnly = list.length === 1;
+  if (list.length > 1 && lastPick) list = list.filter(x => !(x.c.task.id === lastPick.task.id && x.c.date === lastPick.date));
+  if (!list.length) return null;
+  const ws = list.map(x => weight(x.c, x.v, pickEnergy));
+  let r = Math.random() * ws.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < list.length; i++) { r -= ws[i]; if (r <= 0) return list[i]; }
+  return list[list.length - 1];
+}
+
+function renderPicker() {
+  const body = $('#pickBody');
+  if (!pickEnergy) {
+    body.innerHTML = `<p class="small">How much energy do you have right now?</p>
+      <div class="energy-row">
+        <button class="sheet-btn" data-energy="low"><span>🪫 Low</span><small>Something small</small></button>
+        <button class="sheet-btn" data-energy="ok"><span>🙂 Okay</span><small>A normal task</small></button>
+        <button class="sheet-btn" data-energy="lots"><span>💪 Lots</span><small>Bring it on</small></button>
+      </div>`;
+    return;
+  }
+  pickNow = pickOne();
+  if (!pickNow) { body.innerHTML = `<p>Nothing left to pick. Everything is handled ✨</p>`; return; }
+  const { c, v } = pickNow;
+  lastPick = c;
+  const d = DIFFICULTY[v.difficulty];
+  body.innerHTML = `<div class="pick-card">
+      <div class="small">${pickOnly ? 'This is the only one that fits right now:' : c.backlog ? `From your backlog (${fmtDate(c.date)})` : 'How about:'}</div>
+      <div class="pick-title">${v.key !== 'normal' ? VERSIONS[v.key].icon + ' ' : ''}${esc(c.task.title)}</div>
+      ${v.key !== 'normal' ? `<div class="small">${VERSIONS[v.key].label} version: ${esc(v.text)}</div>` : ''}
+      <div class="meta"><span class="tag ${v.difficulty}">${d.label}</span> <b class="xp">+${v.xp} XP</b></div>
+    </div>
+    <div class="pick-actions">
+      <button class="btn primary" data-pick="start">⏱️ Start with 2 minutes</button>
+      <button class="btn" data-pick="done">✓ Already did it</button>
+      <button class="btn ghost" data-pick="another">🔀 Another one</button>
+      <button class="btn ghost" data-pick="energy">Change energy</button>
+    </div>`;
+}
+
+picker.addEventListener('click', e => {
+  if (e.target === picker) { picker.close(); return; }
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.energy) { pickEnergy = b.dataset.energy; renderPicker(); return; }
+  const p = pickNow;
+  switch (b.dataset.pick) {
+    case 'close': picker.close(); break;
+    case 'another': renderPicker(); break;
+    case 'energy': pickEnergy = null; renderPicker(); break;
+    case 'start': picker.close(); startTimer(p.c.task, p.c.date, p.c.backlog, '2min', 2, p.v.key !== 'normal' ? p.v.key : null); break;
+    case 'done': picker.close(); complete(p.c.task, p.c.date, p.c.backlog, b, p.v.key); break;
+  }
+});
+
+// ======================================================================
 // Routine dialog
 // ======================================================================
 const rDialog = $('#routineDialog');
@@ -1335,6 +1575,7 @@ document.addEventListener('click', e => {
     case 'new-goal': openGoalDialog(); break;
     case 'new-away': openAwayDialog(); break;
     case 'new-routine': openRoutineDialog(); break;
+    case 'what-now': openPicker(); break;
     case 'edit-routine': openRoutineDialog(liveRoutines(st).find(r => r.id === b.dataset.routine)); break;
     case 'edit-away': openAwayDialog((st.away || []).find(a => a.id === b.dataset.away)); break;
     case 'remove-reason': removeReason(b.dataset.reason); break;
@@ -1458,6 +1699,8 @@ let lastDay = today();
 setInterval(() => { if (today() !== lastDay) { lastDay = today(); render(); checkProgress(); } }, 60_000);
 
 registerServiceWorker();
+renderTimer();
+if (timer && !timer.ended && Date.now() >= timer.end) timerEnd();
 render();
 checkProgress();
 initSync();

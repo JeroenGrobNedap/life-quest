@@ -10,7 +10,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚔️</text></svg>">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="css/style.css?v=11">
+  <link rel="stylesheet" href="css/style.css?v=12">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 </head>
 <body>
@@ -180,6 +180,11 @@
     <div class="sheet">
       <h2 id="sheetTitle"></h2>
       <div class="small" id="sheetSub"></div>
+      <div class="sheet-start">
+        <button type="button" class="sheet-btn start" data-sheet="t2"><span>⏱️ Just 2 minutes</span><small>Only start. Stop after 2 min if you want</small></button>
+        <div class="focus-row"><span>🎯 Focus timer</span>
+          <button type="button" data-focus="5">5</button><button type="button" data-focus="15">15</button><button type="button" data-focus="25">25</button><button type="button" data-focus="45">45</button><span class="small">min</span></div>
+      </div>
       <div class="sheet-actions">
         <button type="button" class="sheet-btn partial" data-sheet="partial"><span>◐ Did part of it</span><small id="sheetPartialXP"></small></button>
         <button type="button" class="sheet-btn moved" data-sheet="move" id="sheetMoveBtn"><span>➜ Move to tomorrow</span><small>No XP, not a miss</small></button>
@@ -194,6 +199,16 @@
       <div class="dialog-actions"><span class="spacer"></span><button type="button" class="btn ghost" data-sheet="close">Cancel</button></div>
     </div>
   </dialog>
+
+  <dialog id="pickDialog" aria-labelledby="pickTitle">
+    <div class="sheet">
+      <h2 id="pickTitle">🧭 What now?</h2>
+      <div id="pickBody"></div>
+      <div class="dialog-actions"><span class="spacer"></span><button type="button" class="btn ghost" data-pick="close">Close</button></div>
+    </div>
+  </dialog>
+
+  <div id="timerBar" hidden></div>
 
   <dialog id="routineDialog">
     <form id="routineForm" novalidate>
@@ -249,6 +264,6 @@
 
   <div id="toasts" aria-live="polite"></div>
 
-  <script type="module" src="js/app.js?v=11"></script>
+  <script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>
