@@ -703,6 +703,22 @@ export function periodStats(s, stats, key, ix = buildIndex(s)) {
   const exByType = {};
   for (const x of workouts) { const k = `${x.icon || '✨'} ${x.label || 'Workout'}`; exByType[k] = (exByType[k] || 0) + (x.minutes || 0); }
   const buckets = periodBuckets(r);
+  // How much of the possible task XP you earned per day (paused days and moved tasks don't count)
+  const possible = {}, earned = {};
+  const t = today();
+  for (const o of occurrences(liveTasks(s), r.from, r.to)) {
+    const st = occStatus(ix, o.task, o.date, t);
+    if (st === 'away' || st === 'rest' || st === 'moved') continue;
+    const worth = DIFFICULTY[o.task.difficulty]?.xp || 0;
+    const c = (st === 'done' || st === 'partial') ? compFor(ix, o.task, o.date) : null;
+    possible[o.date] = (possible[o.date] || 0) + worth;
+    earned[o.date] = (earned[o.date] || 0) + Math.min(worth, c?.xp || 0);
+  }
+  const pctOf = (from, to) => {
+    let p = 0, e = 0;
+    for (let d = from; d <= to; d = addDays(d, 1)) { p += possible[d] || 0; e += earned[d] || 0; }
+    return p ? Math.round(e / p * 100) : null;
+  };
   const sumDays = (b, f) => { let n = 0; for (let d = b.from; d <= b.to; d = addDays(d, 1)) n += f(d); return n; };
   return {
     ...r, key, label: PERIODS.find(p => p.id === key)?.label || 'This week',
@@ -730,6 +746,8 @@ export function periodStats(s, stats, key, ix = buildIndex(s)) {
     exByType,
     buckets,
     xpSeries: buckets.map(b => b.from > r.to ? null : sumDays(b, d => stats.dailyXP[d] || 0)),
+    pct: pctOf(r.from, r.to),
+    pctSeries: buckets.map(b => b.from > r.to ? null : pctOf(b.from, b.to > r.to ? r.to : b.to)),
     exSeries: buckets.map(b => b.from > r.to ? null : workouts.filter(x => x.date >= b.from && x.date <= b.to).reduce((a, x) => a + (x.minutes || 0), 0)),
   };
 }

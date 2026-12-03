@@ -575,3 +575,10 @@ body.has-timer main { padding-bottom: 170px; }
 button, a, input, label { touch-action: manipulation; }
 .boost-active { font-size: .82rem; color: var(--medium); font-weight: 600; align-self: center; }
 .level-card .boost-active { padding: 6px 0 2px; }
+
+/* ---------- v21: XP / % switch on the Progress chart ---------- */
+.chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.chart-head h3 { margin: 0; }
+.mini-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; flex: none; }
+.mini-seg button { background: none; border: 0; color: var(--muted); padding: 4px 12px; font-size: .8rem; cursor: pointer; }
+.mini-seg button.on { background: var(--accent); color: #fff; }

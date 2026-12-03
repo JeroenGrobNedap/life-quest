@@ -6,12 +6,12 @@ import {
   liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions, liveGrand, grandProgress, grandBonus, EX_TYPES, liveWorkouts, workoutXP,
   PERIODS, periodStats, titleFor, nextTitle, levelCoins, goldenLevel, PERKS, PERK_NAP_DAYS, UNLOCKS, DEFAULT_ACCENT,
   liveChests, ownedUnlocks, chestReward, drawChest, BOOSTS,
-} from './logic.js?v=20';
+} from './logic.js?v=21';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=20';
+} from './store.js?v=21';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -20,6 +20,8 @@ const VIEWS_LIST = ['today', 'tasks', 'goals', 'progress', 'achievements', 'sett
 
 let view = 'today';
 let period = 'week'; // Progress / Exercise filter; starts on This week
+let chartMode = 'xp';  // Progress chart: 'xp' or 'pct' (% of the day done)
+try { chartMode = localStorage.getItem('lifequest:chartMode') === 'pct' ? 'pct' : 'xp'; } catch { /* ignore */ }
 try { const v = localStorage.getItem('lifequest:view'); if (VIEWS_LIST.includes(v)) view = v; } catch { /* ignore */ }
 let charts = [];
 let loginMessage = '';
@@ -501,10 +503,16 @@ const VIEWS = {
         <div class="tile"><b>${p.activeDays}</b><span>Active days</span></div>
         <div class="tile"><b>${p.bestDay}</b><span>Best day (XP)</span></div>
         <div class="tile"><b>${p.goals}</b><span>Goals reached</span></div>
+        <div class="tile"><b>${p.pct == null ? '–' : p.pct + '%'}</b><span>Of tasks done</span></div>
       </div>
 
       <div class="chart-grid">
-        <section class="card"><h3>XP per ${unit}</h3><div class="chart-box"><canvas id="cXP"></canvas></div></section>
+        <section class="card">
+          <div class="chart-head"><h3>${chartMode === 'pct' ? `% done per ${unit}` : `XP per ${unit}`}</h3>
+            <div class="mini-seg"><button type="button" data-action="chart-mode" data-mode="xp" class="${chartMode === 'xp' ? 'on' : ''}">XP</button><button type="button" data-action="chart-mode" data-mode="pct" class="${chartMode === 'pct' ? 'on' : ''}">%</button></div></div>
+          <div class="chart-box"><canvas id="cXP"></canvas></div>
+          ${chartMode === 'pct' ? '<p class="small" style="margin-bottom:0">How much of the XP from your scheduled tasks you earned. Holidays, low-energy pauses and moved tasks don\'t count.</p>' : ''}
+        </section>
         <section class="card"><h3>By difficulty</h3><div class="chart-box"><canvas id="cDiff"></canvas></div></section>
       </div>
 
@@ -1065,18 +1073,28 @@ function drawExercise(p) {
   const css = getComputedStyle(document.documentElement);
   Chart.defaults.color = css.getPropertyValue('--muted').trim();
   Chart.defaults.borderColor = css.getPropertyValue('--border').trim();
-  charts.push(new Chart($('#cEx'), {
-    type: 'bar',
+  charts.push(new Chart($('#cEx'), lineChart(p, p.exSeries, css.getPropertyValue('--easy').trim(), i => `${i.raw} minutes`)));
+}
+
+// Line chart for a period (gaps where there's nothing to show, e.g. later this week)
+function lineChart(p, data, color, label, y = {}) {
+  const many = p.buckets.length > 31;
+  return {
+    type: 'line',
     data: {
       labels: p.buckets.map(b => b.label),
-      datasets: [{ data: p.exSeries, backgroundColor: css.getPropertyValue('--easy').trim(), borderRadius: 4 }],
+      datasets: [{
+        data, borderColor: color, backgroundColor: color + '26', fill: true, cubicInterpolationMode: 'monotone',
+        pointRadius: many ? 0 : 3, pointHoverRadius: 5, pointBackgroundColor: color, spanGaps: false,
+      }],
     },
     options: {
       maintainAspectRatio: false,
-      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => bucketTitle(p, i[0].dataIndex), label: i => `${i.raw} minutes` } } },
-      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => bucketTitle(p, i[0].dataIndex), label } } },
+      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } }, y: { beginAtZero: true, ...y, ticks: { precision: 0, ...(y.ticks || {}) } } },
     },
-  }));
+  };
 }
 
 function bucketTitle(p, i) {
@@ -1097,18 +1115,11 @@ function drawCharts(p) {
   Chart.defaults.borderColor = v('--border');
   Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
-  charts.push(new Chart($('#cXP'), {
-    type: 'bar',
-    data: {
-      labels: p.buckets.map(b => b.label),
-      datasets: [{ data: p.xpSeries, backgroundColor: v('--accent'), borderRadius: 4 }],
-    },
-    options: {
-      maintainAspectRatio: false,
-      plugins: { legend: { display: false }, tooltip: { callbacks: { title: i => bucketTitle(p, i[0].dataIndex), label: i => `${i.raw} XP` } } },
-      scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } }, y: { beginAtZero: true, ticks: { precision: 0 } } },
-    },
-  }));
+  const pct = chartMode === 'pct';
+  charts.push(new Chart($('#cXP'), lineChart(p,
+    pct ? p.pctSeries : p.xpSeries, v('--accent'),
+    pct ? i => `${i.raw}% done` : i => `${i.raw} XP`,
+    pct ? { max: 100, ticks: { callback: x => x + '%' } } : {})));
 
   const keys = Object.keys(DIFFICULTY);
   const total = keys.reduce((n, k) => n + p.byDiff[k], 0);
@@ -2361,6 +2372,7 @@ document.addEventListener('click', e => {
     case 'new-grand': openGrandDialog(); break;
     case 'log-workout': openWorkout({}); break;
     case 'period': period = b.dataset.period; render(); break;
+    case 'chart-mode': chartMode = b.dataset.mode; try { localStorage.setItem('lifequest:chartMode', chartMode); } catch { /* ignore */ } render(); break;
     case 'edit-workout': openWorkout({ workout: liveWorkouts(st).find(w => w.id === b.dataset.workout) }); break;
     case 'edit-grand': openGrandDialog(liveGrand(st).find(g => g.id === b.dataset.grand)); break;
     case 'claim-grand': claimGrand(b.dataset.grand, b); break;

@@ -12,7 +12,7 @@ Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you le
 - **Reward shop & dice:** spend coins (1 per XP, your XP never goes down) on rewards you choose, and roll a daily dice for one double-XP task
 - **Grand rewards:** big XP targets (like a 3D printer at 20,000 XP) that fill with new XP, cost no coins and give a coin bonus when claimed
 - **Exercise:** mark tasks as exercise and note type + minutes, log extra workouts for XP, and see it all on the Exercise tab
-- **Progress by period:** Progress and Exercise show This week, 30 days, 90 days or This year
+- **Progress by period:** Progress and Exercise show This week, 30 days, 90 days or This year, with line charts of XP or % of your tasks done
 - **Weekly recap:** a calm summary of your week on Sunday evening and Monday, also on Progress
 - **Goals:** count goals, streak goals and completion % goals, with 5× bonus XP when you reach them
 - **Levels that matter:** a title per level, bonus coins (more on special levels), a level-up chest with coins, an XP boost or an unlock (accent colours, confetti), and perks from level 5 that nap after quiet weeks and wake up again when you're back
