@@ -2,7 +2,7 @@
 
 Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you level up and unlock achievements. Your progress shows in a GitHub-style year grid and in charts.
 
-- **Today view:** only what's due today, plus a gentle backlog of missed tasks
+- **Today view:** only what's due today, plus a gentle backlog of missed tasks. A new day starts at 6:00, so late nights still count as the same day
 - **Difficulty sets the XP:** Easy 10 · Medium 25 · Hard 50 · Impossible 100 · Legendary 500
 - **Backlog:** missed tasks wait for you without penalty. Do them for full XP or let them go.
 - **Honest skips:** tap ⋯ → *couldn't do it* with a reason (+5 XP). Your first skip each day is a free pass that doesn't break streaks. Also *did part of it* (half XP), *move to tomorrow*, *low-energy day* and *time away / holiday*.
@@ -15,7 +15,7 @@ Gamify your life: daily, weekly, monthly and one-time tasks earn XP, help you le
 - **Progress by period:** Progress and Exercise show This week, 30 days, 90 days or This year
 - **Weekly recap:** a calm summary of your week on Sunday evening and Monday, also on Progress
 - **Goals:** count goals, streak goals and completion % goals, with 5× bonus XP when you reach them
-- **Levels that matter:** a title per level, bonus coins (more on special levels), a level-up chest with a treat or an unlock (accent colours, confetti), and perks from level 5 that nap after quiet weeks and wake up again when you're back
+- **Levels that matter:** a title per level, bonus coins (more on special levels), a level-up chest with coins, an XP boost or an unlock (accent colours, confetti), and perks from level 5 that nap after quiet weeks and wake up again when you're back
 - **Achievements:** 59 in seven groups, including gentle/comeback ones and secret ones
 - **Reminders:** push notifications per task, a daily check-in and a weekly recap note. Tap a reminder to mark it done, start it, or snooze it (snoozes are tracked) (Supabase Edge Function + cron)
 - **Sync:** optional Supabase login so every device shares the same data

@@ -69,7 +69,9 @@ export function dateStr(d = new Date()) {
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
 }
-export const today = () => dateStr();
+// A new day starts at 6:00, so staying up until 1am still counts as the same day
+export const DAY_START_HOUR = 6;
+export const today = () => dateStr(new Date(Date.now() - DAY_START_HOUR * 3600e3));
 export function parseDate(s) {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d);
@@ -142,7 +144,7 @@ export const DAY_PARTS = [
   { key: 'evening',   icon: '🌙', label: 'Evening' },
   { key: '',          icon: '🕊️', label: 'Whenever today' },
 ];
-export const currentDayPart = (h = new Date().getHours()) => h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
+export const currentDayPart = (h = new Date().getHours()) => h < DAY_START_HOUR ? 'evening' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
 export const ROUTINE_BONUS = 10;
 // The routine a task belongs to (a task is in at most one)
 export const routineOf = (s, taskId) => liveRoutines(s).find(r => (r.taskIds || []).includes(taskId));
@@ -558,6 +560,7 @@ export function computeStats(s, ix = buildIndex(s)) {
   stats.levelCoins = levelCoinsTotal(stats.level);
   stats.perks = perkState(stats.level, dailyXP, ix, t);
   stats.chestsOpened = liveChests(s).length;
+  stats.chestCoins = liveChests(s).filter(c => c.kind === 'coins').reduce((a, c) => a + (+c.key || 0), 0);
   return stats;
 }
 const done = list => list.filter(c => c.kind === 'done');
@@ -809,23 +812,29 @@ export const UNLOCKS = [
 export const DEFAULT_ACCENT = ['#8b7cf6', '#7461ef'];
 export const liveChests = s => (s.chests || []).filter(c => !c.deleted);
 export const ownedUnlocks = s => new Set(liveChests(s).filter(c => c.kind === 'unlock').map(c => c.key));
+export const BOOSTS = {
+  next3: { icon: '⚡', label: 'XP boost', desc: 'Double XP on your next 3 tasks' },
+  day:   { icon: '🌟', label: 'Golden boost', desc: 'Double XP for a whole day' },
+};
 export function chestReward(c) {
+  if (c.kind === 'coins') return { icon: '🪙', text: `${c.key} coins` };
+  if (c.kind === 'boost') { const b = BOOSTS[c.key] || BOOSTS.next3; return { icon: b.icon, text: `${b.label}: ${b.desc[0].toLowerCase()}${b.desc.slice(1)}` }; }
   if (c.kind === 'unlock') { const u = UNLOCKS.find(x => x.id === c.key); return u ? { icon: u.icon, text: `New: ${u.label}` } : { icon: '🎁', text: 'A surprise' }; }
   const list = c.kind === 'big' ? CHEST_BIG : CHEST_TREATS;
   const [icon, text] = list[c.key] || ['🎁', 'A treat of your choice'];
   return { icon, text };
 }
-// Pick something for a chest (not the same as `not`)
+// Pick something for a chest (not the same as `not`): coins, an XP boost or an unlock
 export function drawChest(s, level, not) {
+  const r = Math.random();
+  if (goldenLevel(level)) {
+    const opts = [{ kind: 'coins', key: 300 }, { kind: 'boost', key: 'day' }].filter(o => o.kind + o.key !== not);
+    return opts[r < .5 ? 0 : opts.length - 1];
+  }
   const owned = ownedUnlocks(s);
-  const recent = liveChests(s).sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || '')).slice(0, 6).map(c => c.kind + c.key);
-  const avoid = x => recent.includes(x) || x === not;
-  const pick = (kind, list) => {
-    const keys = list.map((_, i) => i).filter(i => !avoid(kind + i));
-    return { kind, key: (keys.length ? keys : list.map((_, i) => i))[Math.floor(Math.random() * (keys.length || list.length))] };
-  };
-  if (goldenLevel(level)) return pick('big', CHEST_BIG);
   const unlocks = UNLOCKS.filter(u => !owned.has(u.id) && 'unlock' + u.id !== not);
-  if (unlocks.length && Math.random() < 0.4) return { kind: 'unlock', key: unlocks[Math.floor(Math.random() * unlocks.length)].id };
-  return pick('treat', CHEST_TREATS);
+  if (unlocks.length && r < .3) return { kind: 'unlock', key: unlocks[Math.floor(Math.random() * unlocks.length)].id };
+  if (r < .65 && not !== 'boostnext3') return { kind: 'boost', key: 'next3' };
+  const amounts = [50, 75, 100, 150].filter(n => 'coins' + n !== not);
+  return { kind: 'coins', key: amounts[Math.floor(Math.random() * amounts.length)] };
 }

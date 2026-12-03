@@ -5,13 +5,13 @@ import {
   buildIndex, HONEST_XP, partialXP, VERSIONS, taskVersions, versionRank, skipReason, DEFAULT_SKIP_REASONS, isLowEnergy, liveAway, lowEnergyVersion,
   liveRoutines, DAY_PARTS, currentDayPart, ROUTINE_BONUS, routineOf, compFor, liveCompletions, liveGrand, grandProgress, grandBonus, EX_TYPES, liveWorkouts, workoutXP,
   PERIODS, periodStats, titleFor, nextTitle, levelCoins, goldenLevel, PERKS, PERK_NAP_DAYS, UNLOCKS, DEFAULT_ACCENT,
-  liveChests, ownedUnlocks, chestReward, drawChest,
-} from './logic.js?v=19';
+  liveChests, ownedUnlocks, chestReward, drawChest, BOOSTS,
+} from './logic.js?v=20';
 import {
   getState, update, onChange, uid, now, initSync, syncNow, signIn, signOut, signInPassword, setPassword,
   syncInfo, onSyncChange, syncEnabled, exportData, importData,
   registerServiceWorker, pushStatus, enablePush, disablePush, sendTestPush, isIOS,
-} from './store.js?v=19';
+} from './store.js?v=20';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c =>
@@ -289,6 +289,7 @@ const VIEWS = {
         ${!holiday ? `<div class="hero-actions">
           ${openCount || back.length || any.some(i => !i.comp) ? `<button class="btn small primary" data-action="what-now">🧭 What now?</button>` : ''}
           ${diceFor(s, t) ? `<span class="dice-done">🎲 ${esc(diceFor(s, t).title)}: ${perkOn('golden', stats) ? 3 : 2}× XP</span>${canReroll(s, stats) ? `<button class="btn small ghost" data-action="reroll-dice" title="Perk: re-roll once a day">🔄 Re-roll</button>` : ''}` : openCount ? `<button class="btn small ghost" data-action="roll-dice">🎲 Roll the dice</button>` : ''}
+          ${activeBoost(s) ? `<span class="boost-active">${boostText(activeBoost(s))}</span>` : boostTokens(s).length ? `<button class="btn small ghost" data-action="go" data-view="achievements">⚡ Boost ready</button>` : ''}
           <button class="btn small ${low ? 'primary' : 'ghost'}" data-action="low-energy" aria-pressed="${low}">🔋 ${low ? 'Low-energy day: on' : 'Low-energy day'}</button>
         </div>` : ''}
       </section>
@@ -697,7 +698,7 @@ const REWARD_IDEAS = [
   ['📺', 'One episode of a show', 100], ['🍫', 'A nice snack', 50], ['🎮', 'One hour of gaming', 150],
   ['☕', 'Fancy coffee out', 200], ['🥡', 'Order takeaway', 500], ['🛍️', 'Buy something small I want', 1000],
 ];
-const coinsOf = stats => stats.totalXP + stats.coinBonus + stats.levelCoins - stats.coinsSpent;
+const coinsOf = stats => stats.totalXP + stats.coinBonus + stats.levelCoins + stats.chestCoins - stats.coinsSpent;
 
 // ---------- levels: perks, chests, look ----------
 const perkOn = (id, stats = computeStats(getState())) => stats.perks.awake.includes(id);
@@ -746,6 +747,7 @@ function levelCard(s, stats, lv) {
     ${bar(lv.into / lv.need)}
     <p class="small" style="margin:8px 0 0">Level ${next} gives <b>+${levelCoins(next)} 🪙</b>${levelCoins(next) > 20 ? ' (special level!)' : ''} and a ${goldenLevel(next) ? '✨ golden ' : ''}chest${nextPerk?.level === next ? `, plus the <b>${nextPerk.name}</b> perk` : ''}${nt?.[0] === next ? `, and you become a <b>${nt[1]}</b>` : ''}.</p>
     ${waiting.length ? `<button class="btn primary chest-btn" data-action="open-chest">🎁 Open ${goldenLevel(waiting[0]) ? 'golden ' : ''}chest · level ${waiting[0]}${waiting.length > 1 ? ` <span class="small">(${waiting.length} waiting)</span>` : ''}</button>` : ''}
+    ${bagHtml(s)}
     <div class="section"><span>⚡ Perks</span><span>${pk.awake.length} / ${PERKS.length}</span></div>
     ${PERKS.map(perkRow).join('')}
     <p class="small" style="margin-bottom:0">${pk.asleep
@@ -764,7 +766,12 @@ function openChest() {
   const l = waitingChests(s, lvl)[0];
   if (!l) return;
   const pick = drawChest(s, l);
-  update(st => { st.chests = st.chests || []; st.chests.push({ id: 'chest-' + l, level: l, ...pick, rerolled: false, openedAt: now(), updatedAt: now() }); });
+  update(st => {
+    st.chests = st.chests || [];
+    const rec = { id: 'chest-' + l, level: l, ...pick, rerolled: false, usedAt: null, usedDate: null, left: null, deleted: false, openedAt: now(), updatedAt: now() };
+    const old = st.chests.find(x => x.id === rec.id); // a chest given back to re-open
+    if (old) Object.assign(old, rec); else st.chests.push(rec);
+  });
   showChest('chest-' + l, true);
 }
 function showChest(id, fresh) {
@@ -777,7 +784,7 @@ function showChest(id, fresh) {
       <div class="small">${goldenLevel(c.level) ? '✨ Golden chest' : 'Chest'} · level ${c.level}</div>
       <div class="chest-icon">${r.icon}</div>
       <div class="chest-text">${esc(r.text)}</div>
-      ${c.kind === 'unlock' ? '<div class="small">Pick it in Settings → Look.</div>' : '<div class="small">You earned this. Enjoy it whenever you like 💜</div>'}
+      <div class="small">${c.kind === 'unlock' ? 'Pick it in Settings → Look.' : c.kind === 'boost' ? 'Saved in your bag on the Rewards tab. Use it whenever you like.' : c.kind === 'coins' ? 'Added to your coins for the shop.' : 'You earned this 💜'}</div>
     </div>
     <div class="dialog-actions">
       ${!c.rerolled ? `<button type="button" class="btn ghost" data-action="reroll-chest" data-chest="${c.id}">🔄 Re-roll (once)</button>` : ''}
@@ -795,6 +802,41 @@ function rerollChest(id) {
   const pick = drawChest(s, c.level, c.kind + c.key);
   update(st => { const x = st.chests.find(y => y.id === id); Object.assign(x, pick, { rerolled: true, updatedAt: now() }); });
   showChest(id, true);
+}
+
+// ---------- XP boosts from chests ----------
+const boostTokens = s => liveChests(s).filter(c => c.kind === 'boost' && !c.usedAt);
+function activeBoost(s) {
+  return liveChests(s).find(c => c.kind === 'boost' && c.usedAt &&
+    (c.key === 'day' ? c.usedDate === today() : (c.left || 0) > 0)) || null;
+}
+function useBoost(id) {
+  const s = getState();
+  if (activeBoost(s)) { toast('One boost at a time. Finish this one first ⚡'); return; }
+  const c = boostTokens(s).find(x => x.id === id);
+  if (!c) return;
+  update(st => { const x = st.chests.find(y => y.id === id); Object.assign(x, { usedAt: now(), usedDate: today(), left: x.key === 'day' ? null : 3, updatedAt: now() }); });
+  toast(c.key === 'day' ? '🌟 Golden boost on: double XP for the rest of today!' : '⚡ XP boost on: your next 3 tasks give double XP!', true);
+}
+function boostText(b) {
+  return b.key === 'day' ? '🌟 Double XP all day' : `⚡ Double XP: ${b.left} task${b.left === 1 ? '' : 's'} left`;
+}
+function bagHtml(s) {
+  const tokens = boostTokens(s), active = activeBoost(s);
+  if (!tokens.length && !active) return '';
+  return `<div class="section"><span>🎒 Your bag</span><span>${tokens.length}</span></div>
+    ${active ? `<div class="boost-active">${boostText(active)}</div>` : ''}
+    ${tokens.map(c => { const b = BOOSTS[c.key] || BOOSTS.next3; return `<div class="perk awake"><span class="picon">${b.icon}</span><span><b>${b.label}</b><br><span class="small">${b.desc}</span></span>
+      <button class="btn small ${active ? 'ghost' : 'primary'}" data-action="use-boost" data-chest="${c.id}" ${active ? 'disabled' : ''}>Use</button></div>`; }).join('')}`;
+}
+
+// Chests used to hold real-life treats. Those can be opened again for the new loot.
+function giveBackTreatChests() {
+  const s = getState();
+  const old = liveChests(s).filter(c => c.kind === 'treat' || c.kind === 'big');
+  if (!old.length) return;
+  update(st => { for (const c of st.chests) if (c.kind === 'treat' || c.kind === 'big') { c.deleted = true; c.updatedAt = now(); } });
+  setTimeout(() => toast(`🎁 Chests got new loot! ${old.length} chest${old.length > 1 ? 's are' : ' is'} ready to open again on the Rewards tab.`, true), 800);
 }
 
 function canReroll(s, stats) {
@@ -1123,8 +1165,12 @@ function complete(task, date, fromBacklog, el, versionKey = 'normal') {
   const v = taskVersions(task).find(x => x.key === versionKey) || taskVersions(task).find(x => x.key === 'normal');
   const extra = { xp: v.xp, fromBacklog };
   if (fromBacklog && perkOn('backlog')) Object.assign(extra, { xp: v.xp + 10, perkBonus: 10 });
+  const boost = activeBoost(getState());
+  if (boost) Object.assign(extra, { xp: extra.xp + v.xp, boostMult: 2, boostId: boost.id });
   if (v.key !== 'normal') Object.assign(extra, { version: v.key, difficulty: v.difficulty });
+  if (boost && boost.key !== 'day') update(st => { const x = st.chests.find(y => y.id === boost.id); x.left = Math.max(0, (x.left || 0) - 1); x.updatedAt = now(); });
   record(task, date, 'done', extra, el);
+  if (boost && boost.key !== 'day' && !activeBoost(getState())) setTimeout(() => toast('⚡ Boost used up. Nice work!'), 600);
 }
 
 // Did more after all: switch a done check-off to a bigger version and add the XP difference
@@ -1132,11 +1178,11 @@ function upgrade(task, compId, versionKey, el) {
   const c = getState().completions.find(x => x.id === compId);
   const v = taskVersions(task).find(x => x.key === versionKey);
   if (!c || !v) return;
-  const gain = v.xp + (c.perkBonus || 0) - (c.xp || 0);
+  const gain = v.xp * (c.boostMult || 1) + (c.perkBonus || 0) - (c.xp || 0);
   const before = computeStats(getState()).level;
   update(s => {
     const x = s.completions.find(y => y.id === compId);
-    Object.assign(x, { version: v.key, difficulty: v.difficulty, xp: v.xp + (x.perkBonus || 0), updatedAt: now() });
+    Object.assign(x, { version: v.key, difficulty: v.difficulty, xp: v.xp * (x.boostMult || 1) + (x.perkBonus || 0), updatedAt: now() });
   });
   if (gain > 0) celebrate(el?.getBoundingClientRect(), gain, false);
   const after = computeStats(getState()).level;
@@ -1147,6 +1193,8 @@ function undo(compId) {
   update(s => {
     const c = s.completions.find(x => x.id === compId);
     if (c) { c.deleted = true; c.updatedAt = now(); }
+    const b = c?.boostId && (s.chests || []).find(x => x.id === c.boostId);
+    if (b && b.key !== 'day') { b.left = Math.min(3, (b.left || 0) + 1); b.updatedAt = now(); }
     // A workout noted for this check-off goes too
     for (const w of s.workouts || []) if (w.compId === compId && !w.deleted) { w.deleted = true; w.updatedAt = now(); }
   });
@@ -1245,6 +1293,7 @@ function addToGoal(goalId, amount, el) {
 
 // Award goals that were just reached (bonus XP), and achievements
 function checkProgress() {
+  giveBackTreatChests();
   syncRoutineBonuses();
   syncDiceBonus();
   const s = getState();
@@ -2274,7 +2323,13 @@ function go(v) {
   try { localStorage.setItem('lifequest:view', view); } catch { /* ignore */ }
   render();
   window.scrollTo(0, 0);
+  $('#view').scrollTop = 0; // phones scroll inside <main>
 }
+
+// After ticking something off, the list shifts. Ignore a second tap that lands
+// on the row that just moved under your finger.
+let lastTick = 0;
+const tooSoon = () => { const n = Date.now(); if (n - lastTick < 900) return true; lastTick = n; return false; };
 
 document.addEventListener('click', e => {
   const tab = e.target.closest('#tabs button');
@@ -2286,9 +2341,9 @@ document.addEventListener('click', e => {
   const goal = (st.goals || []).find(g => g.id === b.dataset.goal);
   switch (b.dataset.action) {
     case 'go': go(b.dataset.view); break;
-    case 'complete': complete(task, b.dataset.date, false, b, b.dataset.version); break;
+    case 'complete': if (!tooSoon()) complete(task, b.dataset.date, false, b, b.dataset.version); break;
     case 'upgrade': upgrade(task, b.dataset.comp, b.dataset.version, b); break;
-    case 'complete-backlog': complete(task, b.dataset.date, true, b); break;
+    case 'complete-backlog': if (!tooSoon()) complete(task, b.dataset.date, true, b); break;
     case 'undo': undo(b.dataset.comp); break;
     case 'more': openSheet(task, b.dataset.date, !!b.dataset.backlog); break;
     case 'low-energy': toggleLowEnergy(); break;
@@ -2314,6 +2369,7 @@ document.addEventListener('click', e => {
     case 'roll-dice': rollDice(b); break;
     case 'reroll-dice': rerollDice(); break;
     case 'open-chest': openChest(); break;
+    case 'use-boost': useBoost(b.dataset.chest); break;
     case 'reroll-chest': rerollChest(b.dataset.chest); break;
     case 'close-chest': chestDialog().close(); break;
     case 'set-look': update(x => { x.settings[b.dataset.kind] = b.dataset.id; x.settings.updatedAt = now(); }); if (b.dataset.kind === 'confetti') celebrate(b.getBoundingClientRect(), 0, true); break;
